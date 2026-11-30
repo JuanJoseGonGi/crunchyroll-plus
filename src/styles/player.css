@@ -280,6 +280,12 @@ html.crplus-hide-native-subs video::cue {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.crplus-menu-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .crplus-icon-btn {
   background: transparent;
   border: none;
@@ -388,8 +394,53 @@ html.crplus-hide-native-subs video::cue {
 
 .crplus-search-row {
   display: grid;
-  grid-template-columns: 64px 64px minmax(0, 1fr);
+  grid-template-columns: 74px 78px minmax(0, 1fr);
   gap: 6px;
+}
+
+.crplus-num-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #222530;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  padding: 0 7px;
+  min-width: 0;
+}
+
+.crplus-num-field:focus-within {
+  border-color: #f47521;
+}
+
+.crplus-num-field span {
+  color: #9ca3af;
+  font-size: 11px;
+  font-weight: 600;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.crplus-num-field input {
+  border: none;
+  background: transparent;
+  padding: 6px 0;
+  width: 100%;
+  min-width: 0;
+  outline: none;
+}
+
+.crplus-empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+
+.crplus-empty-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .crplus-btn-primary {

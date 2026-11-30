@@ -324,7 +324,7 @@ async function handleFetchSubtitleText(url) {
   return { ok: true, text };
 }
 
-// --- Unified Fansub Search (SubDL + OpenSubtitles + AnimeTosho keyless + Romaji fallback) ---
+// --- Unified Fansub Search (SubDL + OpenSubtitles + AniList Romaji fallback) ---
 
 function isAiGeneratedSub(item) {
   return /\b(subdl\s*ai|ai[\s._-]*translat|machine[\s._-]*translat)\b/i.test(
@@ -333,7 +333,6 @@ function isAiGeneratedSub(item) {
 }
 
 function matchesRequestedEpisode(item, season, episode) {
-  // Reject results explicitly tagged as a DIFFERENT season or DIFFERENT episode
   if (season && item.season && Number(item.season) !== Number(season)) return false;
   if (episode && item.episode && Number(item.episode) !== Number(episode)) return false;
   return true;
@@ -344,7 +343,14 @@ async function handleSearchFansubs(query, season, episode) {
   const subdlKey = (settings.subdlApiKey || '').trim();
   const osKey = (settings.openSubtitlesApiKey || '').trim();
 
-  // Resolve Japanese romaji alias from AniList (cached) to catch fansubs indexed by romaji
+  if (!subdlKey && !osKey) {
+    return { ok: false, code: 'NO_API_KEY', error: 'No subtitle provider API key configured.' };
+  }
+
+  const providers = [];
+  if (subdlKey) providers.push('SubDL');
+  if (osKey) providers.push('OpenSubtitles');
+
   let romajiTitle = null;
   try {
     const meta = await handleGetAnimeRating(query);
@@ -366,7 +372,6 @@ async function handleSearchFansubs(query, season, episode) {
     const tasks = [];
     if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode));
     if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode));
-    tasks.push(searchAnimeTosho(q, episode));
 
     const settled = await Promise.allSettled(tasks);
     for (const res of settled) {
@@ -382,14 +387,12 @@ async function handleSearchFansubs(query, season, episode) {
       }
     }
 
-    // Stop early if we already found exact human matches on the primary title
     const hasExactHuman = combined.some(
       (x) => !x.isAi && (!episode || Number(x.episode) === Number(episode))
     );
     if (hasExactHuman) break;
   }
 
-  // Rank: human > AI, exact episode match > season pack, .ass > .srt, downloads
   combined.sort((a, b) => {
     if (a.isAi !== b.isAi) return a.isAi ? 1 : -1;
 
@@ -407,51 +410,10 @@ async function handleSearchFansubs(query, season, episode) {
   return {
     ok: true,
     subtitles: combined.slice(0, 25),
+    providers,
     triedRomaji: romajiTitle,
     warnings: errors
   };
-}
-
-async function searchAnimeTosho(query, episode) {
-  const q = episode ? `${query} ${String(episode).padStart(2, '0')}` : query;
-  const resp = await fetch(`https://feed.animetosho.org/json?q=${encodeURIComponent(q)}&only_tor=1`);
-  if (!resp.ok) return [];
-  const data = await resp.json();
-  if (!Array.isArray(data)) return [];
-
-  const out = [];
-  for (const entry of data.slice(0, 12)) {
-    const title = entry.title || '';
-    // Keep entries that explicitly mention Spanish/Multi-sub and have an AnimeTosho entry link
-    const isSpanish = /\b(spa|esp|spanish|español|latino|castellano|multi[\s._-]?sub)\b/i.test(title);
-    if (!isSpanish) continue;
-    if (!entry.link) continue;
-
-    // Extract optional episode number from release title
-    const epMatch = title.match(/(?:-\s*|E|Ep\.?\s*)(\d{1,3})\b/i);
-    const parsedEp = epMatch ? Number(epMatch[1]) : null;
-    if (episode && parsedEp && parsedEp !== Number(episode)) continue;
-
-    // Direct subtitle attachment URL when exposed by AnimeTosho
-    const subUrl = entry.nzb_url ? null : null;
-    if (!subUrl && !entry.attachments) continue;
-    for (const att of entry.attachments || []) {
-      if (att?.url && /\.(ass|srt|vtt|xz|gz|zip)$/i.test(att.url)) {
-        out.push({
-          provider: 'animetosho',
-          id: `at:${att.url}`,
-          name: title,
-          author: title.match(/^\[([^\]]+)\]/)?.[1] || 'AnimeTosho',
-          season: null,
-          episode: parsedEp,
-          language: 'ES',
-          downloads: Number(entry.seeders || 0),
-          url: att.url
-        });
-      }
-    }
-  }
-  return out;
 }
 
 async function searchSubDL(apiKey, query, season, episode) {

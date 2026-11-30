@@ -1002,11 +1002,17 @@
       menuEl.hidden = true;
       menuEl.innerHTML = `
         <div class="crplus-menu-header">
-          <strong>${escapeHtml(t('playerMenuTitle'))}</strong>
-          <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Close">✕</button>
+          <strong id="crplus-menu-title">${escapeHtml(t('playerFansubsHeading'))}</strong>
+          <div class="crplus-menu-header-actions">
+            <label class="crplus-link-btn" tabindex="0" role="button">
+              ${escapeHtml(t('playerUploadSub'))}
+              <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt" hidden />
+            </label>
+            <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Close">✕</button>
+          </div>
         </div>
 
-        <div class="crplus-section">
+        <div class="crplus-section" id="crplus-mode-section">
           <div class="crplus-mode-group" role="radiogroup" aria-label="Subtitle source">
             <button type="button" class="crplus-mode-btn" data-mode="off">${escapeHtml(t('modeOfficial'))}</button>
             <button type="button" class="crplus-mode-btn" data-mode="translate">${escapeHtml(t('modeTranslate'))}</button>
@@ -1019,18 +1025,17 @@
         </div>
 
         <div class="crplus-section" id="crplus-fansub-section" hidden>
-          <div class="crplus-section-head">
-            <span>${escapeHtml(t('playerFansubsHeading'))}</span>
-            <label class="crplus-link-btn" tabindex="0" role="button">
-              ${escapeHtml(t('playerUploadSub'))}
-              <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt" hidden />
-            </label>
-          </div>
           <form id="crplus-search-form" class="crplus-search-form">
             <input type="text" id="crplus-q-title" placeholder="${escapeHtml(t('placeholderAnimeTitle'))}" required />
             <div class="crplus-search-row">
-              <input type="number" id="crplus-q-season" placeholder="${escapeHtml(t('placeholderSeason'))}" min="1" aria-label="Season" />
-              <input type="number" id="crplus-q-ep" placeholder="${escapeHtml(t('placeholderEpisode'))}" min="1" aria-label="Episode" />
+              <label class="crplus-num-field">
+                <span>${escapeHtml(t('placeholderSeason'))}</span>
+                <input type="number" id="crplus-q-season" min="1" aria-label="Season" />
+              </label>
+              <label class="crplus-num-field">
+                <span>${escapeHtml(t('placeholderEpisode'))}</span>
+                <input type="number" id="crplus-q-ep" min="1" aria-label="Episode" />
+              </label>
               <button type="submit" id="crplus-q-submit" class="crplus-btn-primary">${escapeHtml(t('btnSearch'))}</button>
             </div>
           </form>
@@ -1308,6 +1313,44 @@
     runFansubSearch(q, s, ep);
   }
 
+  function renderEmptyFansubState(resultsEl, message) {
+    resultsEl.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'crplus-empty-state';
+    const p = document.createElement('p');
+    p.className = 'crplus-muted';
+    p.textContent = message;
+    box.appendChild(p);
+
+    const actions = document.createElement('div');
+    actions.className = 'crplus-empty-actions';
+
+    if (referenceCues.length > 0) {
+      const trBtn = document.createElement('button');
+      trBtn.type = 'button';
+      trBtn.className = 'crplus-btn-secondary';
+      trBtn.textContent = t('btnTranslateNow');
+      trBtn.addEventListener('click', () => {
+        dualMode = false;
+        activateTranslateMode();
+        closeMenu();
+      });
+      actions.appendChild(trBtn);
+    }
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'crplus-btn-secondary';
+    upBtn.textContent = t('playerUploadSub');
+    upBtn.addEventListener('click', () => {
+      menuEl?.querySelector('#crplus-file-sub')?.click();
+    });
+    actions.appendChild(upBtn);
+
+    box.appendChild(actions);
+    resultsEl.appendChild(box);
+  }
+
   async function runFansubSearch(query, season, episode) {
     const resultsEl = menuEl.querySelector('#crplus-search-results');
     const submitBtn = menuEl.querySelector('#crplus-q-submit');
@@ -1316,7 +1359,7 @@
     resultsEl.innerHTML = `<p class="crplus-muted">${escapeHtml(t('hintSearching'))}</p>`;
 
     try {
-      const resp = await chrome.runtime.sendMessage({
+      const resp = await sendMsg({
         type: 'SEARCH_FANSUBS',
         query,
         season: season || null,
@@ -1325,16 +1368,16 @@
 
       if (!resp?.ok) {
         if (resp?.code === 'NO_API_KEY') {
-          resultsEl.innerHTML = `<p class="crplus-error">${escapeHtml(t('errorNoApiKey'))}</p>`;
+          renderEmptyFansubState(resultsEl, t('hintNoProviders'));
         } else {
-          resultsEl.innerHTML = `<p class="crplus-error">${escapeHtml(resp?.error || t('errorSearchFailed'))}</p>`;
+          renderEmptyFansubState(resultsEl, resp?.error || t('errorSearchFailed'));
         }
         return;
       }
 
       const list = resp.subtitles || [];
       if (list.length === 0) {
-        resultsEl.innerHTML = `<p class="crplus-muted">${escapeHtml(t('hintNoResults'))}</p>`;
+        renderEmptyFansubState(resultsEl, t('hintNoResults'));
         return;
       }
 
@@ -1490,13 +1533,19 @@
       btn.classList.toggle('active', isCurrent);
       btn.setAttribute('aria-checked', String(isCurrent));
     });
+    const modeSec = menuEl.querySelector('#crplus-mode-section');
+    const titleEl = menuEl.querySelector('#crplus-menu-title');
+    const hasNative = hasNativeTrackMenuButton();
+    if (modeSec) modeSec.hidden = hasNative;
+    if (titleEl) titleEl.textContent = hasNative ? t('playerFansubsHeading') : t('playerMenuTitle');
+
     const dualWrap = menuEl.querySelector('#crplus-dual-wrap');
     const dualCheck = menuEl.querySelector('#crplus-dual-check');
     const fansubSec = menuEl.querySelector('#crplus-fansub-section');
     const syncSec = menuEl.querySelector('#crplus-sync-section');
     if (dualWrap) dualWrap.hidden = menuViewMode !== 'translate';
     if (dualCheck) dualCheck.checked = dualMode;
-    if (fansubSec) fansubSec.hidden = menuViewMode !== 'fansub';
+    if (fansubSec) fansubSec.hidden = !hasNative && menuViewMode !== 'fansub';
     if (syncSec) syncSec.hidden = menuViewMode !== 'fansub' && activeMode !== 'fansub';
 
     const voteRow = menuEl.querySelector('#crplus-community-vote');
