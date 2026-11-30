@@ -324,7 +324,57 @@ async function handleFetchSubtitleText(url) {
   return { ok: true, text };
 }
 
-// --- Unified Fansub Search (SubDL + OpenSubtitles + AniList Romaji fallback) ---
+// --- Unified Fansub Search (Keyless OpenSubtitles v3 + SubDL + OpenSubtitles + AniList Romaji) ---
+
+const imdbIdCache = new Map(); // normalized title -> imdbId | null
+
+async function resolveImdbId(query) {
+  const norm = normalizeTitle(query);
+  if (!norm) return null;
+  if (imdbIdCache.has(norm)) return imdbIdCache.get(norm);
+  try {
+    const resp = await fetch(
+      `https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(query)}.json`
+    );
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const metas = Array.isArray(data.metas) ? data.metas : [];
+    const exact = metas.find((m) => normalizeTitle(m.name) === norm) || metas[0];
+    const imdbId = exact?.id && /^tt\d+$/i.test(exact.id) ? exact.id : null;
+    imdbIdCache.set(norm, imdbId);
+    return imdbId;
+  } catch {
+    return null;
+  }
+}
+
+async function searchOpenSubtitlesKeyless(query, season, episode) {
+  if (!episode) return [];
+  const imdbId = await resolveImdbId(query);
+  if (!imdbId) return [];
+  const s = Number(season || 1);
+  const e = Number(episode);
+  const resp = await fetch(
+    `https://opensubtitles-v3.strem.io/subtitles/series/${encodeURIComponent(imdbId)}:${s}:${e}.json`
+  );
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const subs = Array.isArray(data.subtitles) ? data.subtitles : [];
+  return subs
+    .filter((sub) => /^(spa|es)/i.test(sub.lang || '') && sub.url)
+    .slice(0, 10)
+    .map((sub) => ({
+      provider: 'opensubtitles-v3',
+      id: `osv3:${sub.id}`,
+      name: sub.subtitleFileName || sub.movieReleaseName || 'Subtitle',
+      author: sub.releaseGroup || 'OpenSubtitles',
+      season: sub.season || s,
+      episode: sub.episode || e,
+      language: sub.lang || 'spa',
+      downloads: Number(sub.g || 0),
+      url: sub.url
+    }));
+}
 
 function isAiGeneratedSub(item) {
   return /\b(subdl\s*ai|ai[\s._-]*translat|machine[\s._-]*translat)\b/i.test(
@@ -343,13 +393,9 @@ async function handleSearchFansubs(query, season, episode) {
   const subdlKey = (settings.subdlApiKey || '').trim();
   const osKey = (settings.openSubtitlesApiKey || '').trim();
 
-  if (!subdlKey && !osKey) {
-    return { ok: false, code: 'NO_API_KEY', error: 'No subtitle provider API key configured.' };
-  }
-
-  const providers = [];
+  const providers = ['OpenSubtitles'];
   if (subdlKey) providers.push('SubDL');
-  if (osKey) providers.push('OpenSubtitles');
+  if (osKey) providers.push('OpenSubtitles API');
 
   let romajiTitle = null;
   try {
@@ -369,7 +415,7 @@ async function handleSearchFansubs(query, season, episode) {
   const errors = [];
 
   for (const q of queriesToTry) {
-    const tasks = [];
+    const tasks = [searchOpenSubtitlesKeyless(q, season, episode)];
     if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode));
     if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode));
 

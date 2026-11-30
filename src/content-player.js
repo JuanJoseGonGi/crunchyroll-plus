@@ -860,7 +860,8 @@
   }
 
   function formatFansubMenuLabel(item) {
-    const providerTag = item.provider === 'opensubtitles' ? 'OpenSubtitles' : 'SubDL';
+    const providerTag =
+      item.provider === 'opensubtitles' || item.provider === 'opensubtitles-v3' ? 'OpenSubtitles' : 'SubDL';
     const who = item.author || providerTag;
     const fmt = /\.(ass|ssa)$/i.test(item.name || '') ? 'ASS' : 'SRT';
     return {
