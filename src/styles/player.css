@@ -264,7 +264,11 @@ html.crplus-hide-native-subs video::cue {
 }
 
 #crplus-menu[hidden] {
-  display: none;
+  display: none !important;
+}
+
+#crplus-menu:not([hidden]) {
+  display: block !important;
 }
 
 .crplus-menu-header {

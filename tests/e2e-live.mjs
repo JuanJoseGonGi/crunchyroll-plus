@@ -349,24 +349,40 @@ async function runLiveCrunchyrollE2E() {
       await session.send('Page.navigate', { url: watchUrl });
       await new Promise((r) => setTimeout(r, 5000));
       const watchState = await session.evalJs(`(async () => {
+        const fb = document.getElementById('crplus-filter-bar');
+        const filterBarDisplayOnWatch = fb ? getComputedStyle(fb).display : 'none';
         const ccBtn = document.querySelector('[data-testid="track-selection-button"]');
         const stack = document.querySelector('[data-testid="bottom-right-controls-stack"]');
         const extraBtn = Boolean(stack && stack.querySelector('#crplus-launcher'));
         if (ccBtn) ccBtn.click();
         await new Promise(r => setTimeout(r, 500));
         const injectedItems = document.querySelectorAll('[data-crplus-item]').length;
+        const fansubItem = document.querySelector('[data-crplus-item="fansub"]');
+        if (fansubItem) fansubItem.click();
+        await new Promise(r => setTimeout(r, 500));
+        const menu = document.getElementById('crplus-menu');
+        const menuRect = menu ? menu.getBoundingClientRect() : null;
         return {
           url: location.href,
+          filterBarDisplayOnWatch,
           hasNativeCcBtn: Boolean(ccBtn),
           extraBtnInStack: extraBtn,
-          injectedItems
+          injectedItems,
+          menuHidden: menu ? menu.hidden : true,
+          menuWidth: menuRect ? Math.round(menuRect.width) : 0,
+          menuHeight: menuRect ? Math.round(menuRect.height) : 0,
+          menuParentId: menu?.parentElement?.id || menu?.parentElement?.className || null
         };
       })()`);
       const watchShot = await session.saveShot('watch.png');
       console.log(JSON.stringify({ watchState, watchShot }, null, 2));
+      if (watchState.filterBarDisplayOnWatch !== 'none') failures.push(`Filter bar leaked on /watch: display=${watchState.filterBarDisplayOnWatch}`);
       if (!watchState.hasNativeCcBtn) failures.push('Missing [data-testid="track-selection-button"] on /watch');
       if (watchState.extraBtnInStack) failures.push('Unexpected extra #crplus-launcher button in native bar');
       if (watchState.injectedItems !== 3) failures.push(`Expected 3 injected items in Subtitles/CC, got ${watchState.injectedItems}`);
+      if (watchState.menuHidden || watchState.menuWidth < 200 || watchState.menuHeight < 100) {
+        failures.push(`Fansub menu did not open visibly: ${JSON.stringify(watchState)}`);
+      }
     }
 
     if (failures.length > 0) {

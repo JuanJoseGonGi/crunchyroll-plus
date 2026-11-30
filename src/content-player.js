@@ -5,6 +5,14 @@
 
   const t = window.CRPlusI18n ? window.CRPlusI18n.t : (k) => k;
 
+  async function sendMsg(payload) {
+    try {
+      return await chrome.runtime.sendMessage(payload);
+    } catch {
+      return null;
+    }
+  }
+
   let settings = {
     autoTranslateWhenNoEs: true,
     autoLoadPreferredFansub: true,
@@ -121,7 +129,7 @@
       prefillSearchInputs();
       return episodeInfo;
     }
-    const resp = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_EPISODE' });
+    const resp = await sendMsg({ type: 'GET_CURRENT_EPISODE' });
     if (resp?.ok && resp.episodeInfo) {
       episodeInfo = resp.episodeInfo;
       prefillSearchInputs();
@@ -780,7 +788,9 @@
 
   function getPlayerRootContainer() {
     return (
+      document.fullscreenElement ||
       document.getElementById('player-container') ||
+      document.querySelector('[data-testid="player-controls-root"]')?.parentElement ||
       videoEl?.closest('.player-container') ||
       videoEl?.parentElement ||
       document.body
@@ -1238,7 +1248,17 @@
   }
 
   async function openMenu(expandSync, forcedView) {
+    if (!menuEl || !document.contains(menuEl)) {
+      ensurePlayerUI();
+    }
     if (!menuEl) return;
+    const targetRoot = getPlayerRootContainer();
+    if (targetRoot && menuEl.parentElement !== targetRoot) {
+      if (getComputedStyle(targetRoot).position === 'static') {
+        targetRoot.style.position = 'relative';
+      }
+      targetRoot.appendChild(menuEl);
+    }
     menuEl.hidden = false;
     menuViewMode = forcedView || (expandSync ? 'fansub' : activeMode);
     if (launcherBtnEl) {

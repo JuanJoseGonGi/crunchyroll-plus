@@ -160,14 +160,18 @@
   });
 
   function startObservers() {
-    const observer = new MutationObserver(() => {
+    const onUrlChange = () => {
       if (location.href !== lastUrl) {
         lastUrl = location.href;
-        // Clean detached cards
         for (const card of trackedCards) {
           if (!document.contains(card)) trackedCards.delete(card);
         }
+        updateFilterBarVisibility();
       }
+    };
+    window.addEventListener('popstate', onUrlChange);
+    const observer = new MutationObserver(() => {
+      onUrlChange();
       scheduleScan();
     });
     observer.observe(document.body, { childList: true, subtree: true });
@@ -280,7 +284,10 @@
     }
 
     // Skip mini episode cards ("Next Episode") on watch pages
-    if (isWatchPage) return;
+    if (isWatchPage) {
+      updateFilterBarVisibility();
+      return;
+    }
 
     const candidates = document.querySelectorAll(CARD_SELECTORS);
     for (const card of candidates) {
