@@ -86,6 +86,7 @@
         "src/sub-sync.js",
         "src/fandub-audio.js",
         "src/mkv-extractor.js",
+        "src/shadow-ui.js",
         "src/content-player.js"
       ],
       "css": ["src/styles/player.css"],

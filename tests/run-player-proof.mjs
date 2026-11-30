@@ -37,6 +37,9 @@ const PLAYER_HTML = `<!DOCTYPE html>
     [data-testid="bottom-right-controls-stack"] { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
     .kat-btn-wrap { position: relative; }
     .kat-btn { width: 44px; height: 44px; border-radius: 999px; border: 4px solid transparent; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-weight: 700; }
+    /* Hostile host CSS to verify Shadow DOM encapsulation protects Crunchyroll+ floating panels */
+    #player-container button { background-color: rgb(255, 0, 255); color: rgb(0, 255, 0); }
+    #player-container input { border: 5px solid rgb(255, 0, 0); }
   </style>
   <script>
     window.__CRPLUS_REPORTED_EPISODE__ = null;
@@ -135,6 +138,7 @@ const PLAYER_HTML = `<!DOCTYPE html>
   <script src="/src/i18n.js"></script>
   <script src="/src/fandub-audio.js"></script>
   <script src="/src/mkv-extractor.js"></script>
+  <script src="/src/shadow-ui.js"></script>
   <script src="/src/content-player.js"></script>
 </body>
 </html>`;
@@ -240,21 +244,35 @@ async function runCdp(port) {
       });
 
       const stack = document.querySelector('[data-testid="bottom-right-controls-stack"]');
-      const launcher = document.getElementById('crplus-launcher');
-      const menu = document.getElementById('crplus-menu');
+      const uiHost = document.getElementById('crplus-ui-host');
+      const subHost = document.getElementById('crplus-subtitles-host');
+      const uiShadow = uiHost?.shadowRoot || null;
+      const subShadow = subHost?.shadowRoot || null;
+      const launcher = uiShadow?.getElementById('crplus-launcher') || document.getElementById('crplus-launcher');
+      const menu = uiShadow?.getElementById('crplus-menu') || document.getElementById('crplus-menu');
+
+      const uiShadowExists = Boolean(uiShadow);
+      const subShadowExists = Boolean(subShadow);
+      const floatingPanelsNotInLightDom =
+        document.getElementById('crplus-menu') === null &&
+        document.getElementById('crplus-notice') === null &&
+        document.getElementById('crplus-dropzone') === null &&
+        document.getElementById('crplus-subtitle-overlay') === null;
 
       // Expect NO redundant CC+ button in the native controls stack
       const extraBtnInStack = Boolean(stack && launcher && stack.contains(launcher));
 
-      // Simulate Katamari player-controls-root click handler toggling play/pause on bubbled events
+      // Simulate Katamari player-controls-root click & keydown handlers toggling play/pause on bubbled events
       let playPauseToggles = 0;
+      let hostKeydownCount = 0;
       const controlsRoot = document.querySelector('[data-testid="player-controls-root"]');
       const playerContainer = document.getElementById('player-container');
       const onPlayerToggle = () => { playPauseToggles++; };
       controlsRoot.addEventListener('click', onPlayerToggle);
       playerContainer.addEventListener('click', onPlayerToggle);
+      playerContainer.addEventListener('keydown', () => { hostKeydownCount++; });
 
-      // Open native Subtitles/CC menu -> prefetched fansubs appear directly inside!
+      // Open native Subtitles/CC menu -> prefetched fansubs appear directly inside host DOM!
       ccBtnEl.click();
       await new Promise(r => setTimeout(r, 300));
       const injectedItems = document.querySelectorAll('#native-cc-popover [data-crplus-item]').length;
@@ -265,12 +283,12 @@ async function runCdp(port) {
       if (firstFansubRow) firstFansubRow.click();
       await new Promise(r => setTimeout(r, 250));
       const menuOpened = !menu.hidden;
-      const fansubSection = document.getElementById('crplus-fansub-section');
+      const fansubSection = uiShadow?.getElementById('crplus-fansub-section');
       const fansubSectionVisible = Boolean(fansubSection);
       const submitOverflowsMenu = false;
-      const prefilledTitle = document.getElementById('crplus-q-title').value;
-      const prefilledSeason = document.getElementById('crplus-q-season').value;
-      const prefilledEp = document.getElementById('crplus-q-ep').value;
+      const prefilledTitle = uiShadow?.getElementById('crplus-q-title')?.value;
+      const prefilledSeason = uiShadow?.getElementById('crplus-q-season')?.value;
+      const prefilledEp = uiShadow?.getElementById('crplus-q-ep')?.value;
       const menuClosedByEsc = menu.hidden;
 
       // Check Bitmovin native subs hiding
@@ -305,7 +323,7 @@ async function runCdp(port) {
       ].join('\\n');
 
       const uploadTextFile = (name, content) => {
-        const input = document.getElementById('crplus-file-sub');
+        const input = uiShadow.getElementById('crplus-file-sub');
         const dt = new DataTransfer();
         dt.items.add(new File([content], name, { type: 'text/plain' }));
         input.files = dt.files;
@@ -343,31 +361,51 @@ async function runCdp(port) {
       const canvasEl = document.getElementById('crplus-libass-canvas');
       const libassVisible = Boolean(layerEl && !layerEl.hidden && getComputedStyle(layerEl).visibility === 'visible');
       const domOverlayEmptyDuringLibass =
-        (document.getElementById('crplus-subtitle-overlay')?.innerHTML || '') === '' &&
-        (document.getElementById('crplus-subtitle-top')?.innerHTML || '') === '';
+        (subShadow?.getElementById('crplus-subtitle-overlay')?.innerHTML || '') === '' &&
+        (subShadow?.getElementById('crplus-subtitle-top')?.innerHTML || '') === '';
 
       // Open Sync controls from native Subtitles/CC menu and apply +1.0s offset (+0.5s twice)
       const syncItem = document.querySelector('#native-cc-popover [data-crplus-item="sync"]');
       if (syncItem) syncItem.click();
       await new Promise(r => setTimeout(r, 100));
-      const syncToggle = document.getElementById('crplus-sync-toggle');
+      const syncToggle = uiShadow.getElementById('crplus-sync-toggle');
       if (syncToggle && syncToggle.getAttribute('aria-expanded') !== 'true') syncToggle.click();
-      document.getElementById('crplus-sync-p5').click();
-      document.getElementById('crplus-sync-p5').click();
+      const syncP5Btn = uiShadow.getElementById('crplus-sync-p5');
+      // Verify Shadow DOM CSS encapsulation: hostile #player-container button magenta must NOT bleed in
+      const syncBtnBg = getComputedStyle(syncP5Btn).backgroundColor;
+      const shadowCssIsolated = syncBtnBg !== 'rgb(255, 0, 255)';
+
+      syncP5Btn.click();
+      syncP5Btn.click();
       await new Promise(r => setTimeout(r, 150));
+
+      // Verify keyboard isolation when typing inside Shadow DOM input
+      const titleInput = uiShadow.getElementById('crplus-q-title');
+      titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, composed: true }));
+      await new Promise(r => setTimeout(r, 50));
 
       const libassOffsetAttr = layerEl?.dataset?.offsetSec ?? null;
       const libassRenderTimeAfterOffset = layerEl?.dataset?.lastRenderTime ?? null;
 
-      // Upload .srt file -> must hide libass canvas and activate DOM overlay fallback
+      // Upload .srt file -> must hide libass canvas and activate Shadow DOM subtitle overlay fallback
       const sampleSrt = '1\\n00:00:01,000 --> 00:00:10,000\\nHola desde SRT fallback\\n';
       uploadTextFile('test-fallback.srt', sampleSrt);
       await new Promise(r => setTimeout(r, 150));
 
+      // Re-open Sync HUD briefly so optional screenshot shows both Shadow DOM subtitle + Sync HUD
+      if (syncItem) syncItem.click();
+      await new Promise(r => setTimeout(r, 80));
+
       const libassHiddenAfterSrt = Boolean(layerEl && layerEl.hidden);
-      const srtDomText = (document.getElementById('crplus-subtitle-overlay')?.textContent || '').trim();
+      const srtDomText = (subShadow?.getElementById('crplus-subtitle-overlay')?.textContent || '').trim();
 
       return {
+        uiShadowExists,
+        subShadowExists,
+        floatingPanelsNotInLightDom,
+        shadowCssIsolated,
+        syncBtnBg,
+        hostKeydownCount,
         extraBtnInStack,
         injectedItems,
         inlineFansubRows,
@@ -393,6 +431,11 @@ async function runCdp(port) {
       };
     })()`);
 
+    if (process.env.SCREENSHOT_PATH) {
+      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(process.env.SCREENSHOT_PATH, Buffer.from(shot.data, 'base64'));
+    }
+
     ws.close();
     return result;
   } finally {
@@ -406,6 +449,18 @@ try {
   console.log(JSON.stringify(res, null, 2));
 
   const failures = [];
+  if (!res.uiShadowExists || !res.subShadowExists) {
+    failures.push(`Expected open Shadow Roots for #crplus-ui-host and #crplus-subtitles-host, got ui=${res.uiShadowExists}, sub=${res.subShadowExists}`);
+  }
+  if (!res.floatingPanelsNotInLightDom) {
+    failures.push('Expected Crunchyroll+ floating panels (#crplus-menu, #crplus-notice, #crplus-dropzone, #crplus-subtitle-overlay) to be encapsulated inside Shadow DOM, not light DOM');
+  }
+  if (!res.shadowCssIsolated) {
+    failures.push(`Expected Shadow DOM CSS isolation to block hostile host CSS, got syncBtnBg="${res.syncBtnBg}"`);
+  }
+  if (res.hostKeydownCount !== 0) {
+    failures.push(`Expected 0 keydown events leaking from Shadow DOM menu to host player, got ${res.hostKeydownCount}`);
+  }
   if (res.extraBtnInStack) failures.push('Expected NO redundant CC+ button in native bottom-right-controls-stack');
   if (res.injectedItems !== 3) failures.push(`Expected 3 Crunchyroll+ items inside native Subtitles/CC menu, got ${res.injectedItems}`);
   if (res.inlineFansubRows !== 2) failures.push(`Expected 2 inline fansub rows inside native Subtitles/CC menu, got ${res.inlineFansubRows}`);

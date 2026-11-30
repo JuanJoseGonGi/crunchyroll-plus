@@ -46,6 +46,8 @@
   }
 
   let videoEl = null;
+  let subtitlesShadow = null;
+  let uiShadow = null;
   let overlayBottomEl = null;
   let overlayTopEl = null;
   let launcherBtnEl = null;
@@ -670,12 +672,21 @@
     }
     if (indices.length === 0) return;
 
+    const firstIdx = indices[0];
+    const previousContext = cues
+      .slice(Math.max(0, firstIdx - 2), firstIdx)
+      .map((c) => c.text)
+      .filter(Boolean);
+
     try {
       const resp = await sendMsg({
         type: 'TRANSLATE_BATCH',
         texts,
         sourceLang: 'auto',
-        targetLang: getTargetLang()
+        targetLang: getTargetLang(),
+        seriesTitle: episodeInfo?.seriesTitle || null,
+        anilistId: episodeInfo?.anilistId || null,
+        previousContext
       });
 
       if (resp?.ok && Array.isArray(resp.translations)) {
@@ -802,8 +813,12 @@
   // --- Keyboard Shortcuts (G / H offset, S Tap-to-Sync when armed, Escape closes menu) ---
 
   document.addEventListener('keydown', (e) => {
-    const tag = (e.target?.tagName || '').toLowerCase();
-    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+    const isTyping = window.CRPlusShadowUI
+      ? window.CRPlusShadowUI.isTypingEvent(e)
+      : (() => {
+          const tag = (e.target?.tagName || '').toLowerCase();
+          return tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+        })();
 
     if (e.key === 'Escape' && menuEl && !menuEl.hidden) {
       closeMenu();
@@ -1315,9 +1330,41 @@
     }
     launcherBtnEl.hidden = false;
     const playerRoot = getPlayerRootContainer();
-    if (playerRoot && !playerRoot.contains(launcherBtnEl)) {
+    if (uiShadow) {
+      if (playerRoot) uiShadow.mount(playerRoot);
+      if (!uiShadow.shadowRoot.contains(launcherBtnEl)) {
+        uiShadow.shadowRoot.appendChild(launcherBtnEl);
+      }
+    } else if (playerRoot && !playerRoot.contains(launcherBtnEl)) {
       playerRoot.appendChild(launcherBtnEl);
     }
+  }
+
+  function ensureShadowRoots(videoContainer, playerRoot) {
+    if (!window.CRPlusShadowUI) {
+      return { subRoot: videoContainer, uiRoot: playerRoot };
+    }
+    if (!subtitlesShadow || !subtitlesShadow.host.isConnected) {
+      subtitlesShadow = window.CRPlusShadowUI.createShadowHost({
+        id: 'crplus-subtitles-host',
+        container: videoContainer,
+        styles: window.CRPlusShadowUI.SUBTITLE_OVERLAY_STYLES
+      });
+    } else {
+      subtitlesShadow.mount(videoContainer);
+    }
+
+    if (!uiShadow || !uiShadow.host.isConnected) {
+      uiShadow = window.CRPlusShadowUI.createShadowHost({
+        id: 'crplus-ui-host',
+        container: playerRoot,
+        styles: window.CRPlusShadowUI.PLAYER_OVERLAY_STYLES
+      });
+    } else {
+      uiShadow.mount(playerRoot);
+    }
+
+    return { subRoot: subtitlesShadow.shadowRoot, uiRoot: uiShadow.shadowRoot };
   }
 
   function ensurePlayerUI() {
@@ -1333,37 +1380,39 @@
       playerRoot.style.position = 'relative';
     }
 
-    if (!overlayTopEl || !document.contains(overlayTopEl)) {
+    const { subRoot, uiRoot } = ensureShadowRoots(videoContainer, playerRoot);
+
+    if (!overlayTopEl || !overlayTopEl.isConnected) {
       overlayTopEl = document.createElement('div');
       overlayTopEl.id = 'crplus-subtitle-top';
-      videoContainer.appendChild(overlayTopEl);
+      subRoot.appendChild(overlayTopEl);
     }
 
-    if (!overlayBottomEl || !document.contains(overlayBottomEl)) {
+    if (!overlayBottomEl || !overlayBottomEl.isConnected) {
       overlayBottomEl = document.createElement('div');
       overlayBottomEl.id = 'crplus-subtitle-overlay';
-      videoContainer.appendChild(overlayBottomEl);
+      subRoot.appendChild(overlayBottomEl);
       applyOverlayStyle();
     }
 
-    if (!dropZoneEl || !document.contains(dropZoneEl)) {
+    if (!dropZoneEl || !dropZoneEl.isConnected) {
       dropZoneEl = document.createElement('div');
       dropZoneEl.id = 'crplus-dropzone';
       dropZoneEl.hidden = true;
       dropZoneEl.textContent = t('dropzonePrompt');
-      playerRoot.appendChild(dropZoneEl);
+      uiRoot.appendChild(dropZoneEl);
       wireDragAndDrop(playerRoot);
     }
 
-    if (!noticeEl || !document.contains(noticeEl)) {
+    if (!noticeEl || !noticeEl.isConnected) {
       noticeEl = document.createElement('div');
       noticeEl.id = 'crplus-notice';
       noticeEl.setAttribute('role', 'status');
       noticeEl.setAttribute('aria-live', 'polite');
-      playerRoot.appendChild(noticeEl);
+      uiRoot.appendChild(noticeEl);
     }
 
-    if (!launcherBtnEl || !document.contains(launcherBtnEl)) {
+    if (!launcherBtnEl || !launcherBtnEl.isConnected) {
       launcherBtnEl = document.createElement('button');
       launcherBtnEl.id = 'crplus-launcher';
       launcherBtnEl.type = 'button';
@@ -1371,7 +1420,7 @@
       launcherBtnEl.setAttribute('aria-controls', 'crplus-menu');
       launcherBtnEl.setAttribute('aria-label', 'Crunchyroll+ Subtitles');
       launcherBtnEl.textContent = 'CC+';
-      playerRoot.appendChild(launcherBtnEl);
+      uiRoot.appendChild(launcherBtnEl);
       mountLauncherFallbackIfNeeded();
 
       menuEl = document.createElement('div');
@@ -1458,7 +1507,7 @@
           </div>
         </div>
       `;
-      playerRoot.appendChild(menuEl);
+      uiRoot.appendChild(menuEl);
 
       wireMenuEvents();
       document.addEventListener('mousemove', showLauncherTemporarily, { passive: true });
@@ -1473,17 +1522,31 @@
     updateMenuUI();
   }
 
-  function isolatePlayerEvents(el) {
+  function isolatePlayerEvents(el, { isolateKeyboard = false } = {}) {
     if (!el || el.dataset.crplusIsolated) return;
     el.dataset.crplusIsolated = '1';
     for (const evt of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick']) {
       el.addEventListener(evt, (e) => e.stopPropagation());
     }
+    if (isolateKeyboard) {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && menuEl && !menuEl.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMenu();
+          return;
+        }
+        e.stopPropagation();
+      });
+      for (const evt of ['keyup', 'keypress']) {
+        el.addEventListener(evt, (e) => e.stopPropagation());
+      }
+    }
   }
 
   function wireMenuEvents() {
     isolatePlayerEvents(launcherBtnEl);
-    isolatePlayerEvents(menuEl);
+    isolatePlayerEvents(menuEl, { isolateKeyboard: true });
     isolatePlayerEvents(noticeEl);
 
     launcherBtnEl.addEventListener('click', (e) => {
@@ -1659,17 +1722,21 @@
   }
 
   async function openMenu(expandSync, forcedView) {
-    if (!menuEl || !document.contains(menuEl)) {
+    if (!menuEl || !menuEl.isConnected) {
       ensurePlayerUI();
-    prefetchEpisodeFansubs();
+      prefetchEpisodeFansubs();
     }
     if (!menuEl) return;
     const targetRoot = getPlayerRootContainer();
-    if (targetRoot && menuEl.parentElement !== targetRoot) {
-      if (getComputedStyle(targetRoot).position === 'static') {
-        targetRoot.style.position = 'relative';
+    if (targetRoot) {
+      if (uiShadow) {
+        uiShadow.mount(targetRoot);
+      } else if (menuEl.parentElement !== targetRoot) {
+        if (getComputedStyle(targetRoot).position === 'static') {
+          targetRoot.style.position = 'relative';
+        }
+        targetRoot.appendChild(menuEl);
       }
-      targetRoot.appendChild(menuEl);
     }
     menuEl.hidden = false;
     menuViewMode = forcedView || (expandSync ? 'fansub' : activeMode);
@@ -1852,6 +1919,8 @@
   }
 
   function wireDragAndDrop(container) {
+    if (!container || container.dataset.crplusDndWired) return;
+    container.dataset.crplusDndWired = '1';
     let dragDepth = 0;
 
     container.addEventListener('dragenter', (e) => {
