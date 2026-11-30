@@ -35,7 +35,7 @@
     modeFansub: 'Fansub',
     playerDualCheck: 'Dual subtitles',
     playerFansubsHeading: 'Fansubs',
-    playerUploadSub: 'Upload .ASS/.SRT',
+    playerUploadSub: 'Upload .ASS/.SRT/.MKV',
     placeholderAnimeTitle: 'Anime title',
     placeholderSeason: 'S',
     placeholderEpisode: 'Ep',
@@ -44,7 +44,7 @@
     btnSearching: 'Searching...',
     btnUse: 'Use',
     btnRetry: 'Retry',
-    hintSearchOrDrop: 'Search above or drop a .ASS/.SRT file.',
+    hintSearchOrDrop: 'Search above or drop a .ASS/.SRT/.MKV file.',
     hintSearching: 'Searching SubDL / OpenSubtitles...',
     hintNoResults: 'No Spanish fansub found for this episode.',
     btnTranslateNow: 'Auto-translate instead',
@@ -54,11 +54,11 @@
     btnAutoSync: 'Auto-sync (official track)',
     btnTapSync: 'Tap-to-Sync (S)',
     btnSpeakingNow: 'Speaking now (S)',
-    dropzonePrompt: 'Drop a fansub (.ASS/.SRT/.VTT) or fandub audio (.MP3/.M4A/.OPUS/.OGG/.WAV)',
+    dropzonePrompt: 'Drop a fansub (.ASS/.SRT/.VTT/.MKV) or fandub audio (.MP3/.M4A/.OPUS/.OGG/.WAV)',
     menuItemAutoTranslate: '$1 (Auto)',
     menuItemDual: '$1 + EN (Dual)',
     menuItemFansub: 'Fansub…',
-    menuItemUpload: 'Upload .ASS/.SRT…',
+    menuItemUpload: 'Upload .ASS/.SRT/.MKV…',
     menuItemFandub: 'Fandub…',
     menuItemUploadFandub: 'Upload .MP3/.M4A…',
     menuItemChangeFandub: 'Change fandub audio…',
@@ -89,7 +89,11 @@
     tapSyncPlayPrompt: 'Play the video to see the next line...',
     errorNoApiKey: 'Configure a free SubDL or OpenSubtitles API key in settings, or drop an .ASS/.SRT file.',
     errorSearchFailed: 'Search failed.',
-    noticeUnsupportedFormat: 'Unsupported format (use .ASS/.SRT/.VTT or .MP3/.M4A/.OPUS/.OGG/.WAV).'
+    noticeUnsupportedFormat: 'Unsupported format (use .ASS/.SRT/.VTT/.MKV or .MP3/.M4A/.OPUS/.OGG/.WAV).',
+    noticeMkvExtracting: 'Extracting subtitles from $1…',
+    noticeMkvExtractingProgress: 'Extracting subtitles from $1 ($2%)…',
+    noticeMkvNoSubtitles: 'No supported subtitle tracks found in this .MKV file.',
+    noticeMkvError: 'Could not read .MKV file: $1'
   };
 
   function t(key, subs) {

@@ -78,6 +78,7 @@
         "src/libass-renderer.js",
         "src/sub-sync.js",
         "src/fandub-audio.js",
+        "src/mkv-extractor.js",
         "src/content-player.js"
       ],
       "css": ["src/styles/player.css"],

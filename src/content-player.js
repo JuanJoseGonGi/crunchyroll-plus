@@ -1381,7 +1381,7 @@
           <div class="crplus-menu-header-actions">
             <label class="crplus-link-btn" tabindex="0" role="button">
               ${escapeHtml(t('playerUploadSub'))}
-              <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt" hidden />
+              <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt,.mkv" hidden />
             </label>
             <input type="file" id="crplus-file-fandub" accept=".mp3,.m4a,.opus,.ogg,.wav" hidden />
             <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Close">✕</button>
@@ -1872,7 +1872,7 @@
       dragDepth = 0;
       dropZoneEl.hidden = true;
       const file = e.dataTransfer?.files?.[0];
-      if (file && /\.(ass|ssa|srt|vtt)$/i.test(file.name)) {
+      if (file && (/\.(ass|ssa|srt|vtt)$/i.test(file.name) || isMkvFile(file))) {
         readLocalSubtitleFile(file);
       } else if (file && isAudioFile(file)) {
         loadLocalFandubFile(file);
@@ -1882,7 +1882,61 @@
     });
   }
 
+  function isMkvFile(file) {
+    if (window.CRPlusMkv?.isSupportedMkvFile) {
+      return window.CRPlusMkv.isSupportedMkvFile(file);
+    }
+    return /\.mkv$/i.test(file?.name || '');
+  }
+
+  async function readLocalMkvSubtitleFile(file) {
+    if (!window.CRPlusMkv?.extractMkvSubtitles) {
+      showNotice(t('noticeMkvError', 'MKV extractor unavailable'));
+      return;
+    }
+
+    showNotice(t('noticeMkvExtracting', file.name));
+    let lastPct = -1;
+
+    try {
+      const res = await window.CRPlusMkv.extractMkvSubtitles(file, {
+        targetLanguage: getTargetLang(),
+        onProgress: (ratio) => {
+          const pct = Math.min(99, Math.floor(ratio * 100));
+          if (pct >= lastPct + 10) {
+            lastPct = pct;
+            showNotice(t('noticeMkvExtractingProgress', [file.name, pct]));
+          }
+        }
+      });
+
+      const track = res?.bestTrack;
+      if (!track || !track.content || track.cueCount === 0) {
+        showNotice(t('noticeMkvNoSubtitles'));
+        return;
+      }
+
+      const ext = track.format === 'ass' ? 'ass' : 'srt';
+      const baseName = file.name.replace(/\.mkv$/i, '');
+      const extractedName = `${baseName}.${ext}`;
+      const trackLabel = [track.name, track.language && track.language !== 'und' ? track.language.toUpperCase() : '']
+        .filter(Boolean)
+        .join(' · ');
+      const sourceLabel = trackLabel ? `${file.name} (${trackLabel})` : file.name;
+
+      activeFansubMeta = { provider: 'local', name: extractedName, author: 'MKV' };
+      applyFansubText(track.content, extractedName, track.format, { sourceLabel });
+      closeMenu();
+    } catch (err) {
+      showNotice(t('noticeMkvError', err?.message || 'Invalid MKV'));
+    }
+  }
+
   function readLocalSubtitleFile(file) {
+    if (isMkvFile(file)) {
+      readLocalMkvSubtitleFile(file);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       activeFansubMeta = { provider: 'local', name: file.name, author: 'Local' };
