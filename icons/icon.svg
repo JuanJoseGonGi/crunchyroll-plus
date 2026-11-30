@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF9638" />
+      <stop offset="52%" stop-color="#F47521" />
+      <stop offset="100%" stop-color="#D9570B" />
+    </linearGradient>
+    <radialGradient id="sheen" cx="32%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <filter id="markShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#7A2800" flood-opacity="0.32" />
+    </filter>
+  </defs>
+
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" />
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#sheen)" />
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="2" />
+
+  <g filter="url(#markShadow)">
+    <!-- Bold geometric C arc opening toward the + -->
+    <path
+      d="M 76.5 41.2 A 31 31 0 1 0 76.5 86.8"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="15.5"
+      stroke-linecap="round"
+    />
+    <!-- Crisp rounded + nestled cleanly in the right opening -->
+    <rect x="75" y="59" width="28" height="10" rx="5" fill="#FFFFFF" />
+    <rect x="84" y="50" width="10" height="28" rx="5" fill="#FFFFFF" />
+  </g>
+</svg>
