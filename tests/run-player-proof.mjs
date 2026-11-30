@@ -134,6 +134,7 @@ const PLAYER_HTML = `<!DOCTYPE html>
   <script src="/src/libass-renderer.js"></script>
   <script src="/src/i18n.js"></script>
   <script src="/src/fandub-audio.js"></script>
+  <script src="/src/mkv-extractor.js"></script>
   <script src="/src/content-player.js"></script>
 </body>
 </html>`;
