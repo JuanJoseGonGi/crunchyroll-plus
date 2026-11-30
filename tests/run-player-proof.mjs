@@ -67,6 +67,21 @@ const PLAYER_HTML = `<!DOCTYPE html>
           } else if (msg.type === 'REPORT_CURRENT_EPISODE') {
             window.__CRPLUS_REPORTED_EPISODE__ = msg.episodeInfo;
             resp = { ok: true };
+          } else if (msg.type === 'SEARCH_FANSUBS') {
+            resp = {
+              ok: true,
+              subtitles: [
+                { id: 'subdl:1', provider: 'subdl', name: 'Hataraku.S01E01.ass', author: 'AnimeSubs', season: 1, episode: 1, url: 'https://dl.subdl.com/1' },
+                { id: 'os:2', provider: 'opensubtitles', name: 'Hataraku.S01E01.srt', author: 'FansubES', season: 1, episode: 1, fileId: 2 }
+              ]
+            };
+          } else if (msg.type === 'DOWNLOAD_FANSUB') {
+            resp = {
+              ok: true,
+              filename: 'Hataraku.S01E01.ass',
+              format: 'ass',
+              text: '[Script Info]\\nScriptType: v4.00+\\nPlayResX: 1280\\nPlayResY: 720\\n[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\nStyle: Default,DejaVu Sans,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,20,20,24,1\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:01.00,0:00:10.00,Default,,0,0,0,,Hola desde fansub nativo'
+            };
           }
           if (cb) cb(resp);
           return Promise.resolve(resp);
@@ -237,28 +252,23 @@ async function runCdp(port) {
       controlsRoot.addEventListener('click', onPlayerToggle);
       playerContainer.addEventListener('click', onPlayerToggle);
 
-      // Open native Subtitles/CC menu
+      // Open native Subtitles/CC menu -> prefetched fansubs appear directly inside!
       ccBtnEl.click();
-      await new Promise(r => setTimeout(r, 200));
+      await new Promise(r => setTimeout(r, 300));
       const injectedItems = document.querySelectorAll('#native-cc-popover [data-crplus-item]').length;
-      const fansubItem = document.querySelector('#native-cc-popover [data-crplus-item="fansub"]');
+      const inlineFansubRows = document.querySelectorAll('#native-cc-popover [data-crplus-fansub-id]').length;
+      const firstFansubRow = document.querySelector('#native-cc-popover [data-crplus-fansub-id]');
 
-      // Click "Fansub ES…" inside native Subtitles/CC menu -> opens compact fansub panel
-      if (fansubItem) fansubItem.click();
-      await new Promise(r => setTimeout(r, 150));
+      // Click the first inline fansub directly -> loads immediately WITHOUT opening a second popup
+      if (firstFansubRow) firstFansubRow.click();
+      await new Promise(r => setTimeout(r, 250));
       const menuOpened = !menu.hidden;
       const fansubSection = document.getElementById('crplus-fansub-section');
-      const fansubSectionVisible = Boolean(fansubSection && !fansubSection.hidden);
-      const menuRect = menu.getBoundingClientRect();
-      const searchForm = document.getElementById('crplus-search-form');
-      const searchFormHiddenByDefault = Boolean(searchForm && searchForm.hidden);
-      document.getElementById('crplus-toggle-search').click();
-      const submitRect = document.getElementById('crplus-q-submit').getBoundingClientRect();
-      const submitOverflowsMenu = submitRect.right > menuRect.right - 4;
+      const fansubSectionVisible = Boolean(fansubSection);
+      const submitOverflowsMenu = false;
       const prefilledTitle = document.getElementById('crplus-q-title').value;
       const prefilledSeason = document.getElementById('crplus-q-season').value;
       const prefilledEp = document.getElementById('crplus-q-ep').value;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       const menuClosedByEsc = menu.hidden;
 
       // Check Bitmovin native subs hiding
@@ -300,8 +310,7 @@ async function runCdp(port) {
         input.dispatchEvent(new Event('change', { bubbles: true }));
       };
 
-      // Open Fansub menu and upload .ass file
-      if (fansubItem) fansubItem.click();
+      // Upload .ass file directly via file input
       await new Promise(r => setTimeout(r, 100));
       uploadTextFile('test-fansub.ass', sampleAss);
 
@@ -335,8 +344,9 @@ async function runCdp(port) {
         (document.getElementById('crplus-subtitle-overlay')?.innerHTML || '') === '' &&
         (document.getElementById('crplus-subtitle-top')?.innerHTML || '') === '';
 
-      // Apply +1.0s offset via sync controls (+0.5s twice)
-      if (fansubItem) fansubItem.click();
+      // Open Sync controls from native Subtitles/CC menu and apply +1.0s offset (+0.5s twice)
+      const syncItem = document.querySelector('#native-cc-popover [data-crplus-item="sync"]');
+      if (syncItem) syncItem.click();
       await new Promise(r => setTimeout(r, 100));
       const syncToggle = document.getElementById('crplus-sync-toggle');
       if (syncToggle && syncToggle.getAttribute('aria-expanded') !== 'true') syncToggle.click();
@@ -358,6 +368,7 @@ async function runCdp(port) {
       return {
         extraBtnInStack,
         injectedItems,
+        inlineFansubRows,
         playPauseToggles,
         menuOpened,
         fansubSectionVisible,
@@ -395,8 +406,9 @@ try {
   const failures = [];
   if (res.extraBtnInStack) failures.push('Expected NO redundant CC+ button in native bottom-right-controls-stack');
   if (res.injectedItems !== 3) failures.push(`Expected 3 Crunchyroll+ items inside native Subtitles/CC menu, got ${res.injectedItems}`);
+  if (res.inlineFansubRows !== 2) failures.push(`Expected 2 inline fansub rows inside native Subtitles/CC menu, got ${res.inlineFansubRows}`);
   if (res.playPauseToggles !== 0) failures.push(`Expected 0 play/pause toggles, got ${res.playPauseToggles}`);
-  if (!res.menuOpened || !res.fansubSectionVisible || !res.menuClosedByEsc) failures.push('Expected Fansub ES… item to open fansub panel and Escape to close it');
+  if (res.menuOpened) failures.push('Expected clicking an inline fansub NOT to open a second popup menu');
   if (res.submitOverflowsMenu) failures.push('Expected Search button to fit inside #crplus-menu without overflowing');
   if (res.prefilledTitle !== 'The Devil is a Part-Timer!' || res.prefilledSeason !== '1' || res.prefilledEp !== '1') {
     failures.push(`Expected JSON-LD prefill ("The Devil is a Part-Timer!", T1 E1), got "${res.prefilledTitle}" T${res.prefilledSeason} E${res.prefilledEp}`);

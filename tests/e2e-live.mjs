@@ -355,23 +355,20 @@ async function runLiveCrunchyrollE2E() {
         const stack = document.querySelector('[data-testid="bottom-right-controls-stack"]');
         const extraBtn = Boolean(stack && stack.querySelector('#crplus-launcher'));
         if (ccBtn) ccBtn.click();
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, 700));
         const injectedItems = document.querySelectorAll('[data-crplus-item]').length;
-        const fansubItem = document.querySelector('[data-crplus-item="fansub"]');
-        if (fansubItem) fansubItem.click();
-        await new Promise(r => setTimeout(r, 500));
-        const menu = document.getElementById('crplus-menu');
-        const menuRect = menu ? menu.getBoundingClientRect() : null;
+        const fansubContainer = document.querySelector('.crplus-native-fansubs');
+        const inlineFansubRows = document.querySelectorAll('[data-crplus-fansub-id]').length;
+        const statusText = fansubContainer?.querySelector('.crplus-native-status')?.textContent || null;
         return {
           url: location.href,
           filterBarDisplayOnWatch,
           hasNativeCcBtn: Boolean(ccBtn),
           extraBtnInStack: extraBtn,
           injectedItems,
-          menuHidden: menu ? menu.hidden : true,
-          menuWidth: menuRect ? Math.round(menuRect.width) : 0,
-          menuHeight: menuRect ? Math.round(menuRect.height) : 0,
-          menuParentId: menu?.parentElement?.id || menu?.parentElement?.className || null
+          hasFansubContainer: Boolean(fansubContainer),
+          inlineFansubRows,
+          statusText
         };
       })()`);
       const watchShot = await session.saveShot('watch.png');
@@ -380,9 +377,7 @@ async function runLiveCrunchyrollE2E() {
       if (!watchState.hasNativeCcBtn) failures.push('Missing [data-testid="track-selection-button"] on /watch');
       if (watchState.extraBtnInStack) failures.push('Unexpected extra #crplus-launcher button in native bar');
       if (watchState.injectedItems !== 3) failures.push(`Expected 3 injected items in Subtitles/CC, got ${watchState.injectedItems}`);
-      if (watchState.menuHidden || watchState.menuWidth < 200 || watchState.menuHeight < 100) {
-        failures.push(`Fansub menu did not open visibly: ${JSON.stringify(watchState)}`);
-      }
+      if (!watchState.hasFansubContainer) failures.push('Missing inline .crplus-native-fansubs container inside Subtitles/CC');
     }
 
     if (failures.length > 0) {

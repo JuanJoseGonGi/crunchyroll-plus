@@ -58,6 +58,10 @@
   let activeAssRawText = null;
   let assLoadToken = 0;
 
+  let prefetchedFansubs = [];
+  let fansubFetchState = 'idle'; // 'idle' | 'loading' | 'ready' | 'no_key' | 'error'
+  let prefetchedForSig = '';
+
   // --- Init ---
   chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (resp) => {
     if (resp?.ok && resp.settings) {
@@ -157,6 +161,7 @@
     }
 
     ensurePlayerUI();
+    prefetchEpisodeFansubs();
 
     // 1. Check community curation (SponsorBlock-style) if configured
     if (settings.communityApiUrl && episodeInfo?.episodeId) {
@@ -666,6 +671,7 @@
       }
       videoEl = found;
       ensurePlayerUI();
+    prefetchEpisodeFansubs();
       videoEl.addEventListener('timeupdate', onTimeUpdate);
       videoEl.addEventListener('seeked', onVideoSeeked);
     } else if (videoEl) {
@@ -823,6 +829,128 @@
     return null;
   }
 
+  async function prefetchEpisodeFansubs() {
+    const info = episodeInfo || (await refreshEpisodeInfo());
+    if (!info?.seriesTitle) return;
+    const sig = `${info.seriesTitle}|${info.season || ''}|${info.episode || ''}`;
+    if (sig === prefetchedForSig && (fansubFetchState === 'loading' || fansubFetchState === 'ready')) {
+      return;
+    }
+    prefetchedForSig = sig;
+    fansubFetchState = 'loading';
+    prefetchedFansubs = [];
+    syncNativeSubtitlesMenu();
+
+    const resp = await sendMsg({
+      type: 'SEARCH_FANSUBS',
+      query: info.seriesTitle,
+      season: info.season || null,
+      episode: info.episode || null
+    });
+
+    if (sig !== prefetchedForSig) return;
+    if (!resp?.ok) {
+      fansubFetchState = resp?.code === 'NO_API_KEY' ? 'no_key' : 'error';
+      prefetchedFansubs = [];
+    } else {
+      fansubFetchState = 'ready';
+      prefetchedFansubs = (resp.subtitles || []).slice(0, 6);
+    }
+    syncNativeSubtitlesMenu();
+  }
+
+  function formatFansubMenuLabel(item) {
+    const providerTag = item.provider === 'opensubtitles' ? 'OpenSubtitles' : 'SubDL';
+    const who = item.author || providerTag;
+    const fmt = /\.(ass|ssa)$/i.test(item.name || '') ? 'ASS' : 'SRT';
+    return {
+      title: `Fansub · ${who}`,
+      meta: [item.season ? `S${item.season}` : '', item.episode ? `E${item.episode}` : '', fmt]
+        .filter(Boolean)
+        .join(' · ')
+    };
+  }
+
+  function renderNativeFansubItems(container) {
+    if (!container) return;
+    const sig = `${fansubFetchState}:${prefetchedFansubs.map((x) => x.id).join(',')}:${activeFansubMeta?.id || ''}:${activeMode}:${formatOffset(offsetSec)}`;
+    if (container.dataset.crplusRenderSig === sig) return;
+    container.dataset.crplusRenderSig = sig;
+    container.innerHTML = '';
+
+    if (fansubFetchState === 'loading') {
+      const row = document.createElement('div');
+      row.className = 'crplus-native-status';
+      row.textContent = t('menuItemSearchingFansubs');
+      isolatePlayerEvents(row);
+      container.appendChild(row);
+    } else if (fansubFetchState === 'ready' && prefetchedFansubs.length > 0) {
+      for (const item of prefetchedFansubs) {
+        const { title, meta } = formatFansubMenuLabel(item);
+        const isSelected = activeMode === 'fansub' && activeFansubMeta?.id === item.id;
+        const row = document.createElement('div');
+        row.className = `crplus-native-item${isSelected ? ' is-checked' : ''}`;
+        row.setAttribute('role', 'menuitemradio');
+        row.setAttribute('tabindex', '0');
+        row.setAttribute('aria-label', `${title} (${meta})`);
+        row.setAttribute('aria-checked', String(isSelected));
+        row.dataset.crplusFansubId = item.id;
+        row.innerHTML = `<span class="crplus-native-item-label"><span class="crplus-native-item-title">${escapeHtml(title)}</span><span class="crplus-native-item-sub">${escapeHtml(meta)}</span></span><span class="crplus-native-item-check">${isSelected ? CHECK_ICON_SVG : ''}</span>`;
+        isolatePlayerEvents(row);
+
+        const onPick = async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          row.classList.add('is-loading');
+          const ok = await downloadAndApplyFansub(item, { sourceLabel: title });
+          row.classList.remove('is-loading');
+          if (ok) {
+            closeNativeTrackMenuIfOpen();
+            syncNativeSubtitlesMenu();
+          }
+        };
+        row.addEventListener('click', onPick);
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') onPick(e);
+        });
+        container.appendChild(row);
+      }
+    } else if (fansubFetchState === 'no_key') {
+      const row = document.createElement('div');
+      row.className = 'crplus-native-status';
+      row.textContent = t('menuItemNoKey');
+      isolatePlayerEvents(row);
+      container.appendChild(row);
+    } else if (fansubFetchState === 'ready' || fansubFetchState === 'error') {
+      const row = document.createElement('div');
+      row.className = 'crplus-native-status';
+      row.textContent = t('menuItemNoFansubs');
+      isolatePlayerEvents(row);
+      container.appendChild(row);
+    }
+
+    if (activeMode === 'fansub') {
+      const syncRow = document.createElement('div');
+      syncRow.className = 'crplus-native-item';
+      syncRow.setAttribute('role', 'menuitem');
+      syncRow.setAttribute('tabindex', '0');
+      syncRow.dataset.crplusItem = 'sync';
+      syncRow.innerHTML = `<span class="crplus-native-item-label">${escapeHtml(t('menuItemSync', formatOffset(offsetSec)))}</span><span class="crplus-native-item-check"></span>`;
+      isolatePlayerEvents(syncRow);
+      const onSync = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeNativeTrackMenuIfOpen();
+        openMenu(true, 'fansub');
+      };
+      syncRow.addEventListener('click', onSync);
+      syncRow.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onSync(e);
+      });
+      container.appendChild(syncRow);
+    }
+  }
+
   function syncNativeSubtitlesMenu() {
     const subMenu = findNativeSubtitlesMenu();
     if (!subMenu) return;
@@ -830,11 +958,15 @@
     const listEl = subMenu.querySelector('[class*="overflow-y-auto"]') || subMenu.lastElementChild;
     if (!listEl) return;
 
+    if (fansubFetchState === 'idle') {
+      prefetchEpisodeFansubs();
+    }
+
     // Bind native items once so selecting English / None turns off Crunchyroll+ overlay
     if (!listEl.dataset.crplusNativeBound) {
       listEl.dataset.crplusNativeBound = '1';
       listEl.addEventListener('click', (e) => {
-        const nativeItem = e.target?.closest?.('[role="menuitemradio"]:not([data-crplus-item])');
+        const nativeItem = e.target?.closest?.('[role="menuitemradio"]:not([data-crplus-item]):not([data-crplus-fansub-id])');
         if (nativeItem && activeMode !== 'off') {
           activeMode = 'off';
           dualMode = false;
@@ -857,8 +989,7 @@
 
       const items = [
         { key: 'translate', label: t('menuItemAutoTranslate') },
-        { key: 'dual', label: t('menuItemDual') },
-        { key: 'fansub', label: t('menuItemFansub') }
+        { key: 'dual', label: t('menuItemDual') }
       ];
 
       for (const def of items) {
@@ -885,9 +1016,6 @@
             if (referenceCues.length > 0) activateTranslateMode();
             else showNotice(t('noticePlayToDetect'));
             closeNativeTrackMenuIfOpen();
-          } else if (def.key === 'fansub') {
-            closeNativeTrackMenuIfOpen();
-            openMenu(false, 'fansub');
           }
           updateNativeMenuChecks(listEl);
         };
@@ -898,8 +1026,33 @@
         });
         listEl.appendChild(row);
       }
+
+      const fansubContainer = document.createElement('div');
+      fansubContainer.className = 'crplus-native-fansubs';
+      listEl.appendChild(fansubContainer);
+
+      const uploadRow = document.createElement('div');
+      uploadRow.className = 'crplus-native-item';
+      uploadRow.setAttribute('role', 'menuitem');
+      uploadRow.setAttribute('tabindex', '0');
+      uploadRow.setAttribute('aria-label', t('menuItemUpload'));
+      uploadRow.dataset.crplusItem = 'upload';
+      uploadRow.innerHTML = `<span class="crplus-native-item-label">${escapeHtml(t('menuItemUpload'))}</span><span class="crplus-native-item-check"></span>`;
+      isolatePlayerEvents(uploadRow);
+      const onUpload = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeNativeTrackMenuIfOpen();
+        menuEl?.querySelector('#crplus-file-sub')?.click();
+      };
+      uploadRow.addEventListener('click', onUpload);
+      uploadRow.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onUpload(e);
+      });
+      listEl.appendChild(uploadRow);
     }
 
+    renderNativeFansubItems(listEl.querySelector('.crplus-native-fansubs'));
     updateNativeMenuChecks(listEl);
   }
 
@@ -1270,6 +1423,7 @@
   async function openMenu(expandSync, forcedView) {
     if (!menuEl || !document.contains(menuEl)) {
       ensurePlayerUI();
+    prefetchEpisodeFansubs();
     }
     if (!menuEl) return;
     const targetRoot = getPlayerRootContainer();
