@@ -365,3 +365,46 @@ test('end-to-end compatibility with src/community-client.js', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('GET /v1/search aggregates community D1 matches with upstream providers by language', async () => {
+  const mockFetch = async (urlStr) => {
+    if (urlStr.includes('v3-cinemeta.strem.io')) {
+      return new Response(JSON.stringify({ metas: [{ id: 'tt2560140', name: 'Attack on Titan' }] }), { status: 200 });
+    }
+    if (urlStr.includes('opensubtitles-v3.strem.io')) {
+      return new Response(
+        JSON.stringify({
+          subtitles: [
+            { id: '1', lang: 'spa', url: 'https://subs5.strem.io/1', subtitleFileName: 'AoT.S01E01.spa.srt', releaseGroup: 'gg', season: 1, episode: 1, g: 5 },
+            { id: '2', lang: 'eng', url: 'https://subs5.strem.io/2', subtitleFileName: 'AoT.S01E01.eng.srt', releaseGroup: 'HorribleSubs', season: 1, episode: 1, g: 10 }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const env = makeEnv({ FETCH: mockFetch });
+  await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({ episodeId: 'AOT_E1', offsetSec: 1.5, downloadUrl: 'https://dl.subdl.com/aot-1.zip', name: 'Curated AoT E1' }),
+      ip: '198.51.100.50'
+    }),
+    env
+  );
+
+  const res = await worker.fetch(
+    jsonRequest('/v1/search?q=Attack+on+Titan&s=1&e=1&lang=es&episodeId=AOT_E1'),
+    env
+  );
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.subtitles.length, 2);
+  assert.equal(data.subtitles[0].communityVerified, true);
+  assert.equal(data.subtitles[0].offsetSec, 1.5);
+  assert.equal(data.subtitles[1].provider, 'opensubtitles-v3');
+  assert.equal(data.subtitles[1].language, 'spa');
+});

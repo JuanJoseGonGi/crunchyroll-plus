@@ -2,7 +2,7 @@
 // Unified fansub search (SubDL + OpenSubtitles), LRU subtitle cache,
 // episode detection relay, series preferences, community curation, translation & AniList ratings.
 
-import { fetchCommunityMatch, submitCommunityVote } from './community-client.js';
+import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from './community-client.js';
 
 const DEFAULT_SETTINGS = {
   // Subtitles & Fansubs
@@ -434,6 +434,16 @@ async function handleSearchFansubs(query, season, episode) {
 
   for (const q of queriesToTry) {
     const tasks = [searchOpenSubtitlesKeyless(q, season, episode, langProfile)];
+    if (settings.communityApiUrl) {
+      tasks.push(
+        searchCommunityFansubs(settings.communityApiUrl, {
+          query: q,
+          season,
+          episode,
+          lang: langProfile.code
+        })
+      );
+    }
     if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode, langProfile));
     if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode, langProfile));
 

@@ -147,7 +147,7 @@ function validateVotePayload(payload) {
   const name =
     typeof payload.name === 'string' && payload.name.trim()
       ? payload.name.trim().slice(0, 200)
-      : 'Fansub comunitario';
+      : 'Community fansub';
 
   const author =
     typeof payload.author === 'string' ? payload.author.trim().slice(0, 120) : '';
@@ -221,7 +221,7 @@ async function handleGetEpisode(episodeIdRaw, env) {
   return jsonResponse({
     episodeId: winner.episode_id,
     provider: winner.provider,
-    name: winner.name || 'Fansub comunitario',
+    name: winner.name || 'Community fansub',
     author: winner.author || '',
     downloadUrl: winner.download_url,
     fileId: winner.file_id || null,
@@ -230,6 +230,159 @@ async function handleGetEpisode(episodeIdRaw, env) {
     upvotes: winner.upvotes,
     downvotes: winner.downvotes,
     confidence: Number(winner.confidence.toFixed(4))
+  });
+}
+
+const LANG_MAP = {
+  es: { os3: /^(spa|es)/i, subdl: 'ES', code: 'es' },
+  en: { os3: /^(eng|en)/i, subdl: 'EN', code: 'en' },
+  pt: { os3: /^(por|pob|pt)/i, subdl: 'PT,BR_PT', code: 'pt' },
+  fr: { os3: /^(fre|fra|fr)/i, subdl: 'FR', code: 'fr' },
+  de: { os3: /^(ger|deu|de)/i, subdl: 'DE', code: 'de' },
+  it: { os3: /^(ita|it)/i, subdl: 'IT', code: 'it' },
+  ar: { os3: /^(ara|ar)/i, subdl: 'AR', code: 'ar' },
+  id: { os3: /^(ind|id)/i, subdl: 'ID', code: 'id' },
+  vi: { os3: /^(vie|vi)/i, subdl: 'VI', code: 'vi' }
+};
+
+async function fetchImdbFromCinemeta(query, fetchFn) {
+  const resp = await fetchFn(
+    `https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(query)}.json`
+  );
+  if (!resp.ok) return null;
+  const data = await resp.json();
+  const first = (data.metas || [])[0];
+  return first?.id && /^tt\d+$/i.test(first.id) ? first.id : null;
+}
+
+async function fetchOs3Subs(query, season, episode, lang, fetchFn) {
+  if (!episode) return [];
+  const imdbId = await fetchImdbFromCinemeta(query, fetchFn);
+  if (!imdbId) return [];
+  const s = Number(season || 1);
+  const e = Number(episode);
+  const resp = await fetchFn(
+    `https://opensubtitles-v3.strem.io/subtitles/series/${encodeURIComponent(imdbId)}:${s}:${e}.json`
+  );
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  return (data.subtitles || [])
+    .filter((sub) => lang.os3.test(sub.lang || '') && sub.url)
+    .slice(0, 10)
+    .map((sub) => ({
+      provider: 'opensubtitles-v3',
+      id: `osv3:${sub.id}`,
+      name: sub.subtitleFileName || sub.movieReleaseName || 'Subtitle',
+      author: sub.releaseGroup || 'OpenSubtitles',
+      season: sub.season || s,
+      episode: sub.episode || e,
+      language: sub.lang || lang.code,
+      downloads: Number(sub.g || 0),
+      url: sub.url
+    }));
+}
+
+async function fetchSubdlSubs(apiKey, query, season, episode, lang, fetchFn) {
+  const params = new URLSearchParams({
+    api_key: apiKey,
+    film_name: query,
+    type: 'tv',
+    languages: lang.subdl
+  });
+  if (season) params.set('season_number', String(season));
+  if (episode) params.set('episode_number', String(episode));
+  const resp = await fetchFn(`https://api.subdl.com/api/v1/subtitles?${params.toString()}`);
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const list = data.status && Array.isArray(data.subtitles) ? data.subtitles : [];
+  return list
+    .filter((s) => (!season || !s.season || Number(s.season) === Number(season)) && (!episode || !s.episode || Number(s.episode) === Number(episode)))
+    .slice(0, 10)
+    .map((s) => ({
+      provider: 'subdl',
+      id: `subdl:${s.url}`,
+      name: s.release_name || s.name || 'Subtitle',
+      author: s.author || 'SubDL',
+      season: s.season || null,
+      episode: s.episode || null,
+      language: s.language || lang.code,
+      downloads: Number(s.downloads || 0),
+      url: s.url && s.url.startsWith('http') ? s.url : `https://dl.subdl.com${s.url}`
+    }));
+}
+
+async function handleSearch(url, env) {
+  const q = (url.searchParams.get('q') || '').trim();
+  const season = url.searchParams.get('s') ? Number(url.searchParams.get('s')) : null;
+  const episode = url.searchParams.get('e') ? Number(url.searchParams.get('e')) : null;
+  const langKey = (url.searchParams.get('lang') || 'es').toLowerCase();
+  const episodeId = (url.searchParams.get('episodeId') || '').trim();
+  const lang = LANG_MAP[langKey] || LANG_MAP.es;
+
+  if (!q && !episodeId) {
+    return jsonResponse({ error: 'invalid_input', details: 'q or episodeId is required' }, 400);
+  }
+
+  const out = [];
+  const seen = new Set();
+
+  // 1. Pre-synced community-curated entries from D1
+  if (episodeId && EPISODE_ID_RE.test(episodeId)) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, episode_id, provider, file_id, download_url, name, author, upvotes, downvotes
+       FROM episode_submissions
+       WHERE episode_id = ? AND (upvotes - downvotes) > 0
+       ORDER BY (upvotes - downvotes) DESC
+       LIMIT 3`
+    )
+      .bind(episodeId)
+      .all();
+
+    for (const row of results || []) {
+      const voteRows = await env.DB.prepare(
+        `SELECT offset_sec, weight FROM votes WHERE submission_id = ? AND vote = 1`
+      )
+        .bind(row.id)
+        .all();
+      const key = `community:${row.download_url}`;
+      seen.add(row.download_url);
+      out.push({
+        provider: row.provider,
+        id: key,
+        fileId: row.file_id || null,
+        name: row.name || 'Community fansub',
+        author: row.author || 'Community',
+        season,
+        episode,
+        language: lang.code,
+        downloads: Number(row.upvotes || 0),
+        url: row.download_url,
+        offsetSec: weightedMedian(voteRows.results),
+        communityVerified: true
+      });
+    }
+  }
+
+  // 2. Server-side subtitle aggregation (OpenSubtitles v3 + optional SubDL secret)
+  const fetchFn = env?.FETCH || fetch;
+  if (q && env?.DISABLE_UPSTREAM_SEARCH !== '1') {
+    const tasks = [fetchOs3Subs(q, season, episode, lang, fetchFn)];
+    if (env?.SUBDL_API_KEY) {
+      tasks.push(fetchSubdlSubs(env.SUBDL_API_KEY, q, season, episode, lang, fetchFn));
+    }
+    const settled = await Promise.allSettled(tasks);
+    for (const res of settled) {
+      if (res.status !== 'fulfilled') continue;
+      for (const item of res.value) {
+        if (!item.url || seen.has(item.url)) continue;
+        seen.add(item.url);
+        out.push(item);
+      }
+    }
+  }
+
+  return jsonResponse({ ok: true, subtitles: out.slice(0, 20) }, 200, {
+    'Cache-Control': 'public, max-age=300'
   });
 }
 
@@ -363,6 +516,13 @@ export default {
           return jsonResponse({ error: 'method_not_allowed' }, 405);
         }
         return await handleGetEpisode(episodeMatch[1], env);
+      }
+
+      if (pathname === '/v1/search') {
+        if (request.method !== 'GET') {
+          return jsonResponse({ error: 'method_not_allowed' }, 405);
+        }
+        return await handleSearch(url, env);
       }
 
       if (pathname === '/v1/votes') {

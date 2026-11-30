@@ -4,6 +4,7 @@ Lightweight Cloudflare Worker + D1 (SQLite) backend for community-curated fansub
 
 ## Endpoints
 
+- `GET /v1/search?q=&s=&e=&lang=es&episodeId=` — Aggregates community-curated pre-synced entries from D1 with keyless OpenSubtitles v3 and optional server-side SubDL (`SUBDL_API_KEY` secret).
 - `GET /v1/episodes/:episodeId` — Returns the top-ranked fansub match (Wilson score) and weighted-median `offsetSec`, or `404` if none.
 - `POST /v1/votes` — Records or updates a vote (`1` or `-1`) with SHA-256 `voter_hash` deduplication and per-minute rate limiting.
 - `GET /health` — Health check (`{ "ok": true }`).
