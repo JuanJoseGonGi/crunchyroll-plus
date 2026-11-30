@@ -311,3 +311,21 @@ nodes:
   - `SEARCH_FANSUBS` returned `subdivx:687407`; `DOWNLOAD_FANSUB` returned 391,366 chars.
   - `ALL REAL MV3 EXTENSION TESTS PASSED`.
 - The bridge runs as the `subdivx-bridge` systemd user unit (enabled, `Linger=yes`); logs via `journalctl --user -u subdivx-bridge`. The token and proxy live in `~/subdivx-bridge/.env` (0600), never in the repo.
+
+## Hermes review on Asgard (2026-11-30)
+
+Hermes on Asgard (via `hc run --on asgard`) confirmed the machine and project context and
+reviewed the bridge. Applied from that review:
+
+- `SUBDIVX_BRIDGE_TOKEN` is now required; the bridge exits 2 when it is missing.
+  `SUBDIVX_ALLOW_NO_AUTH=1` is the explicit loopback-dev escape hatch.
+- `classify_search` separates a clean empty search from `search_failed` and
+  `rate_limited`; the extension throws on `ok:false` instead of silently showing nothing.
+- `playwright==1.62.0` is pinned next to `camoufox==0.5.9` (the working pair on Asgard).
+- The Asgard unit now has `MemoryMax=1536M`; the README sample matches.
+
+Deliberately not applied: a CORS allowlist (the bearer token is the boundary and the
+extension id varies), admission cache/backoff (single-user bridge; the 5 s upstream limit
+already applies), and `ThreadingHTTPServer` (Playwright sync objects are thread-affine; one
+browser owner is the safe design). Open operational risk: Asgard disk is at 98% and swap is
+full; the bridge itself peaks around 984 MB and a pack download is ~1.2 MB.

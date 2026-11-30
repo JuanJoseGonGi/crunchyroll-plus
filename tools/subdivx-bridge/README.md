@@ -58,7 +58,7 @@ curl -s http://100.65.153.64:8787/health
 
 For a persistent service, write `~/.config/systemd/user/subdivx-bridge.service`
 with `EnvironmentFile=%h/subdivx-bridge/.env`, `ExecStart=%h/subdivx-bridge/.venv/bin/python %h/subdivx-bridge/bridge.py`,
-`Restart=on-failure`, then `systemctl --user enable --now subdivx-bridge` and
+`Restart=on-failure`, `MemoryMax=1536M`, then `systemctl --user enable --now subdivx-bridge` and
 `loginctl enable-linger $USER` so it starts after logout. Read the logs with
 `journalctl --user -u subdivx-bridge -f`..
 Keep the token and proxy values out of the repository.
@@ -84,8 +84,11 @@ curl -s http://127.0.0.1:8787/health
 The image installs Camoufox and downloads the browser at build time. A
 residential proxy is still required on a datacenter host.
 
-## Limits
+## Auth and limits
 
+- `SUBDIVX_BRIDGE_TOKEN` is **required**; the service exits with code 2 when it
+  is missing. Use `SUBDIVX_ALLOW_NO_AUTH=1` only for a loopback dev bridge.
+- The token is sent as `Authorization: Bearer <token>`; `/health` stays public.
 - **RAR** is rejected with `unsupported_archive`; Subdivx mostly returns ZIP.
 - **One browser, one request at a time.** The service serialises searches and
   downloads; concurrent calls queue.

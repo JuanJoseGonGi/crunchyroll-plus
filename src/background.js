@@ -520,6 +520,9 @@ async function searchSubdivx(settings, query, season, episode) {
       throw new Error(`Subdivx bridge HTTP ${resp.status}${detail ? `: ${detail}` : ''}`);
     }
     const data = await resp.json();
+    if (data?.ok === false) {
+      throw new Error(data.error || `Subdivx bridge error (${data.code || 'unknown'})`);
+    }
     return (data.subtitles || [])
       .map((item) => mapSubdivxItem(item, query, season, episode))
       .filter(Boolean);

@@ -34,6 +34,7 @@ from subdivx import (
     SubtitleNotFound,
     UnsupportedArchive,
     build_queries,
+    classify_search,
     extract_season_episode,
     extract_subtitle,
     parse_ajax_items,
@@ -316,6 +317,8 @@ class SubdivxBrowser:
                 queries = []
             collected: list[dict] = []
             tried: list[str] = []
+            errors: list[str] = []
+            messages: list[str] = []
             used_query = queries[0] if queries else query
 
             for attempt, current in enumerate(queries):
@@ -328,7 +331,10 @@ class SubdivxBrowser:
                     self._throttle()
                     result = self._page.evaluate(SEARCH_JS, {"query": current})
                 if result.get("error"):
+                    errors.append(str(result["error"]))
                     logging.warning("search error for %r: %s", current, result.get("error"))
+                if result.get("message"):
+                    messages.append(str(result["message"]))
                 if result.get("version"):
                     self._version = result["version"]
                 items = [map_item(item) for item in parse_ajax_items({"aaData": result.get("items") or []})]
@@ -342,8 +348,21 @@ class SubdivxBrowser:
                     # A non-empty result on the next attempt is worth one more request.
                     continue
 
+            classified = classify_search(collected, errors, messages)
+            if classified["ok"] is False:
+                logging.warning("search %r failed: %s", used_query, classified.get("error"))
+                return {
+                    "ok": False,
+                    "code": classified["code"],
+                    "error": classified["error"],
+                    "query": used_query,
+                    "tried": tried,
+                    "version": self._version,
+                    "subtitles": [],
+                }
+
             ranked = sorted(
-                collected,
+                classified["items"],
                 key=lambda item: (score_item(item, season, episode, used_query), item.get("downloads", 0)),
                 reverse=True,
             )
@@ -402,6 +421,7 @@ class SubdivxBrowser:
 
 BROWSER = SubdivxBrowser()
 TOKEN = env("SUBDIVX_BRIDGE_TOKEN")
+ALLOW_NO_AUTH = env("SUBDIVX_ALLOW_NO_AUTH", "0") == "1"
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -524,6 +544,11 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stderr,
     )
+    if not TOKEN and not ALLOW_NO_AUTH:
+        logging.error("SUBDIVX_BRIDGE_TOKEN is required; set it, or SUBDIVX_ALLOW_NO_AUTH=1 only for a local dev bridge")
+        return 2
+    if not TOKEN:
+        logging.warning("auth disabled by SUBDIVX_ALLOW_NO_AUTH=1")
     logging.info("listening on http://%s:%s (auth=%s, proxy=%s)", args.host, args.port, bool(TOKEN), bool(BROWSER.proxy))
 
     server = HTTPServer((args.host, args.port), BridgeHandler)

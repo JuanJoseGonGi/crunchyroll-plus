@@ -88,6 +88,25 @@ def parse_ajax_items(payload) -> list[dict]:
     return []
 
 
+def classify_search(items: list[dict], errors: list[str] | None = None, messages: list[str] | None = None) -> dict:
+    """Distinguish a clean empty search from a failed or rate-limited one.
+
+    The bridge must never return ok=true with an empty list when the request
+    itself failed; the extension would silently show nothing instead of a
+    warning the user can act on.
+    """
+    if items:
+        return {"ok": True, "items": items}
+
+    present_errors = [value for value in (errors or []) if value]
+    present_messages = [value for value in (messages or []) if value]
+    if present_errors:
+        return {"ok": False, "code": "search_failed", "error": present_errors[-1]}
+    if present_messages:
+        return {"ok": False, "code": "rate_limited", "error": present_messages[-1]}
+    return {"ok": True, "items": []}
+
+
 def extract_season_episode(text: str | None) -> tuple[int | None, int | None]:
     value = str(text or "")
     match = EPISODE_RE.search(value) or EPISODE_X_RE.search(value)

@@ -10,6 +10,7 @@ from subdivx import (
     SubtitleNotFound,
     UnsupportedArchive,
     build_queries,
+    classify_search,
     extract_season_episode,
     extract_subtitle,
     format_for_name,
@@ -71,6 +72,17 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(extract_season_episode("Show Cap 5"), (None, 5))
         self.assertEqual(extract_season_episode("Show S02"), (2, None))
         self.assertEqual(extract_season_episode("Show"), (None, None))
+
+    def test_classify_search_separates_empty_from_failure(self):
+        self.assertEqual(classify_search([{"id": 1}])["items"], [{"id": 1}])
+        self.assertEqual(classify_search([], [], [])["ok"], True)
+        failed = classify_search([], ["invalid_json"], [])
+        self.assertEqual(failed["ok"], False)
+        self.assertEqual(failed["code"], "search_failed")
+        limited = classify_search([], [], ["Por favor espera unos segundos"])
+        self.assertEqual(limited["ok"], False)
+        self.assertEqual(limited["code"], "rate_limited")
+        self.assertEqual(classify_search([], ["boom"], ["wait"])["code"], "search_failed")
 
     def test_score_item_prefers_exact_episode(self):
         exact = {"titulo": "Show S01E02", "descripcion": "", "descargas": 10, "comentarios": 0}
