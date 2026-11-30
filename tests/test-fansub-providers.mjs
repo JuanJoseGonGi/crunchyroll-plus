@@ -113,6 +113,11 @@ function testSubdivxSeriesKey() {
   assert.equal(buildSubdivxSeriesKey(0, '  tt1234567  '), 'imdb:tt1234567');
   assert.equal(buildSubdivxSeriesKey(null, null), null);
   assert.equal(buildSubdivxSeriesKey('', '   '), null);
+  // AniDB survives an AniList outage; IMDb ids are strings, not sentinel 0.
+  assert.equal(buildSubdivxSeriesKey(null, null, 18886), 'anidb:18886');
+  assert.equal(buildSubdivxSeriesKey(18886, 'tt1', 18886), 'anilist:18886');
+  assert.equal(buildSubdivxSeriesKey(null, '0', '0'), null);
+  assert.equal(buildSubdivxSeriesKey(null, 'tt9', 0), 'imdb:tt9');
 }
 
 function testSubdivxMapping() {

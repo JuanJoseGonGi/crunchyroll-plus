@@ -630,7 +630,7 @@ async function handleSearchFansubs(query, season, episode) {
   const subdivxTitles = buildSubdivxTitles(query, romajiTitle, animeToshoTitle);
   // The bridge caches the winning title per series; without a stable series id it
   // refuses to cache, because two shows sharing a query string must not collide.
-  const subdivxSeriesKey = buildSubdivxSeriesKey(anilistId, resolvedIds?.imdb_id);
+  const subdivxSeriesKey = buildSubdivxSeriesKey(anilistId, resolvedIds?.imdb_id, animeTosho?.anidbId);
   const subdivxPromise = subdivxConfigured
     ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles, subdivxSeriesKey)
     : null;

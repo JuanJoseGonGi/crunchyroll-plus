@@ -52,11 +52,14 @@ export function buildSubdivxTitles(...candidates) {
 // The bridge remembers which candidate title worked, and it must not share that
 // entry between two shows that happen to be searched under the same string.
 // A stable series id is the only safe key; without one the bridge caches nothing.
-export function buildSubdivxSeriesKey(anilistId, imdbId = null) {
+// AniDB comes from AnimeTosho and still works when the AniList lookup fails.
+export function buildSubdivxSeriesKey(anilistId, imdbId = null, anidbId = null) {
   const anilist = String(anilistId ?? '').trim();
   if (anilist && anilist !== '0') return `anilist:${anilist}`;
+  const anidb = String(anidbId ?? '').trim();
+  if (anidb && anidb !== '0') return `anidb:${anidb}`;
   const imdb = String(imdbId ?? '').trim();
-  if (imdb) return `imdb:${imdb}`;
+  if (imdb && imdb !== '0') return `imdb:${imdb}`;
   return null;
 }
 

@@ -352,9 +352,14 @@ class SubdivxBrowser:
             messages: list[str] = []
             used_query = candidates[0]
             used_title = candidates[0]
+            tried_remembered = False
+            remembered_had_noise = False
 
             for attempt in attempts:
                 current = attempt["query"]
+                attempted_remembered = bool(remembered) and attempt["title"].lower() == remembered.lower()
+                if attempted_remembered:
+                    tried_remembered = True
                 tried.append(current)
                 self._throttle()
                 result = self._page.evaluate(SEARCH_JS, {"query": current})
@@ -376,17 +381,20 @@ class SubdivxBrowser:
                     used_query = current
                     used_title = attempt["title"]
                     break
+                if attempted_remembered and (result.get("error") or result.get("message")):
+                    # A rate limit or a failed request says nothing about whether
+                    # the remembered title still works, so it must never evict it.
+                    remembered_had_noise = True
                 if result.get("message"):
                     logging.info("subdivx message for %r: %s", current, result.get("message"))
 
             if cache_key:
+                # Evict only a remembered title that was really tried and came back
+                # cleanly empty; a transient failure keeps it for the next search.
+                if remembered and tried_remembered and not remembered_had_noise:
+                    self.title_cache.delete(cache_key)
                 if collected and used_title.lower() != requested.lower():
                     self.title_cache.put(cache_key, used_title)
-                elif remembered:
-                    # The remembered title stopped producing results (or the
-                    # primary won again): drop it instead of keeping a dead
-                    # entry in the preferred slot until the TTL expires.
-                    self.title_cache.delete(cache_key)
 
             classified = classify_search(collected, errors, messages)
             if classified["ok"] is False:

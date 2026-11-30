@@ -202,8 +202,10 @@ class FakeSearchPage:
 
     def evaluate(self, script, payload):
         self.queries.append(payload["query"])
-        items = self.results.get(payload["query"], [])
-        return {"items": items, "version": "462"}
+        answer = self.results.get(payload["query"], [])
+        if isinstance(answer, dict):
+            return answer
+        return {"items": answer, "version": "462"}
 
     def is_closed(self):
         return False
@@ -260,6 +262,19 @@ class TitleCacheWiringTests(unittest.TestCase):
         results["Sousou no Frieren"] = []
         browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
         self.assertIsNone(browser.title_cache.get("anilist:18886"))
+
+    def test_a_transient_failure_keeps_the_cached_winner(self):
+        # R3-1 / R4-001: a rate limit or a challenge must not evict an entry that
+        # is still good, or the next search re-pays the full ladder past the grace.
+        results = {"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]}
+        browser = make_browser(results)
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        failure = {"items": [], "error": "search_failed: boom", "version": "462"}
+        # A real outage fails every query of the ladder, including the variants.
+        for query in ("Frieren", "Frieren S01E01", "Sousou no Frieren", "Sousou no Frieren S01E01"):
+            results[query] = failure
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        self.assertEqual(browser.title_cache.get("anilist:18886"), "Sousou no Frieren")
 
     def test_two_series_with_the_same_title_do_not_share_an_entry(self):
         results = {"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]}

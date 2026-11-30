@@ -394,6 +394,22 @@ Advisory findings, all non-blocking and none of them reopening this candidate:
   Accepted for now: the browser is owned by that thread and a worker thread breaks
   Playwright's thread affinity.
 
+### Second review round (`review-65a3c1ae98a5e7f5`)
+
+Review of the R3-002/R4-1 fix (`1ef9888..HEAD`) was approved with four advisory findings, three
+of them on that fix itself:
+
+- **R3-1 / R4-001** — the invalidation branch fired whenever nothing was collected, including
+  when every attempt failed for a transient reason (rate limit, challenge, network). That
+  evicted a good entry and re-paid the 12.2 s ladder. **Fixed**: eviction now requires the
+  remembered title to have actually been tried and to have produced no error or rate-limit
+  message; `test_a_transient_failure_keeps_the_cached_winner` pins it.
+- **R4-002** — the IMDb fallback was unreachable (`resolvedIds` is only filled when the AniList
+  id exists), so an AniList outage disabled caching entirely. **Fixed**: the AnimeTosho AniDB
+  id is a third key source, so the cache survives an AniList outage.
+- **R4-003** — the AniList `'0'` sentinel was guarded but IMDb's was not. **Fixed** for both,
+  with tests for the sentinel cases.
+
 ## Commit slices
 
 P5 and P6 are one goal (a Subdivx search that lands inside the 8 s grace) but two reviewable
