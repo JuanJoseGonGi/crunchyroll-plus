@@ -100,7 +100,8 @@ popup ──▶ background (SW)
 - C5: búsqueda fría escribe una entrada; con la pestaña de Subdivx cerrada, la repetición devuelve
   el item sin crear pestaña (`servedFromCache=true`).
 - C6: el popup muestra "Subdivx / No setup needed: it activates on search" y `Advanced` colapsado
-  con URL y token dentro (captura en `tests/screenshots/`).
+  con URL y token dentro. La captura se genera al probar y no se versiona
+  (`tests/screenshots/` está en .gitignore).
 - Nota operativa que costó varias rondas: al iterar sobre un service worker MV3 cargado con
   `--load-extension`, Chrome cachea el script en `<perfil>/Default/Service Worker`; hay que borrar
   ese directorio o subir la versión del manifest, o se ejecuta código viejo sin ningún aviso.
