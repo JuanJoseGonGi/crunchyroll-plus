@@ -13,12 +13,12 @@ Lightweight Cloudflare Worker + D1 (SQLite) backend for community-curated fansub
 
 ```bash
 cd community-worker
-npx wrangler login
-npx wrangler d1 create crunchyroll-plus-community
+pnpm dlx wrangler login
+pnpm dlx wrangler d1 create crunchyroll-plus-community
 # Paste the returned database_id into wrangler.toml
-npx wrangler d1 execute crunchyroll-plus-community --remote --file=schema.sql
-npx wrangler secret put VOTER_SALT # optional
-npx wrangler deploy
+pnpm dlx wrangler d1 execute crunchyroll-plus-community --remote --file=schema.sql
+pnpm dlx wrangler secret put VOTER_SALT # optional
+pnpm dlx wrangler deploy
 ```
 
 Paste the deployed `https://*.workers.dev` URL into **Community server** in the Crunchyroll+ popup.
