@@ -403,8 +403,15 @@ class SubdivxBrowser:
                         logging.debug("download goto note: %s", err)
             download = expected.value
             path = download.path()
-            with open(path, "rb") as handle:
-                raw = handle.read()
+            try:
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+            finally:
+                # Asgard runs at 98% disk; do not leave Playwright's temp ZIP behind.
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
             result = extract_subtitle(
                 raw,
                 download.suggested_filename or "",

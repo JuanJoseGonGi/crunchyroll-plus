@@ -323,6 +323,7 @@ reviewed the bridge. Applied from that review:
   `rate_limited`; the extension throws on `ok:false` instead of silently showing nothing.
 - `playwright==1.62.0` is pinned next to `camoufox==0.5.9` (the working pair on Asgard).
 - The Asgard unit now has `MemoryMax=1536M`; the README sample matches.
+- Playwright's temporary download file is unlinked after reading, because Asgard is at 98% disk.
 
 Deliberately not applied: a CORS allowlist (the bearer token is the boundary and the
 extension id varies), admission cache/backoff (single-user bridge; the 5 s upstream limit
