@@ -3,8 +3,38 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import zlib from 'node:zlib';
-import mkvExtractor from '../src/mkv-extractor.js';
+
+const mkvSource = fs.readFileSync(new URL('../src/mkv-extractor.js', import.meta.url), 'utf8');
+const mkvModule = { exports: {} };
+const mkvSandbox = {
+  module: mkvModule,
+  exports: mkvModule.exports,
+  TextDecoder,
+  TextEncoder,
+  Uint8Array,
+  Int32Array,
+  DataView,
+  ArrayBuffer,
+  Blob,
+  Response,
+  DecompressionStream,
+  console,
+  Math,
+  Number,
+  String,
+  Array,
+  Object,
+  Map,
+  Set,
+  Error,
+  Promise
+};
+mkvSandbox.globalThis = mkvSandbox;
+vm.runInNewContext(mkvSource, mkvSandbox, { filename: 'src/mkv-extractor.js' });
+const mkvExtractor = mkvModule.exports;
 
 const { extractMkvSubtitles, selectBestTrack, isSupportedMkvFile, formatAssTime, formatSrtTime } = mkvExtractor;
 
