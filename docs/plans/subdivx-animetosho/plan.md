@@ -328,5 +328,8 @@ reviewed the bridge. Applied from that review:
 Deliberately not applied: a CORS allowlist (the bearer token is the boundary and the
 extension id varies), admission cache/backoff (single-user bridge; the 5 s upstream limit
 already applies), and `ThreadingHTTPServer` (Playwright sync objects are thread-affine; one
-browser owner is the safe design). Open operational risk: Asgard disk is at 98% and swap is
-full; the bridge itself peaks around 984 MB and a pack download is ~1.2 MB.
+browser owner is the safe design). Operational note: Asgard was at 98% disk (5.6 GB free);
+the 2026-11-30 cleanup removed stale Camoufox 152/156 (4.8 GB), npm and Go build caches, and
+stale Playwright temp profiles, leaving 94% (13 GB free). Swap stays full; the bridge peaks
+around 984 MB and a pack download is ~1.2 MB. Chromium 1217 was kept because preicfesteam's
+Playwright 1.59.1 browsers.json requires it.
