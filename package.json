@@ -1,0 +1,14 @@
+{
+  "name": "crunchyroll-plus",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Crunchyroll+ browser extension (Chrome MV3 + Firefox MV2)",
+  "scripts": {
+    "check": "node scripts/check-principles.mjs",
+    "build:packages": "node scripts/build-packages.mjs",
+    "test:packaging": "node tests/test-packaging.mjs",
+    "test:unit": "for f in tests/test-*.mjs; do node \"$f\" || exit 1; done && node community-worker/tests/worker.test.mjs",
+    "test": "pnpm run check && pnpm run test:unit"
+  }
+}

@@ -1,0 +1,55 @@
+name: Build & Release Extension Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run mechanical principles check
+        run: pnpm run check
+
+      - name: Run unit and packaging tests
+        run: pnpm run test:unit
+
+      - name: Build Chrome MV3 and Firefox MV2 packages
+        run: pnpm run build:packages
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: crunchyroll-plus-packages
+          path: |
+            dist/crunchyroll-plus-chrome-mv3.zip
+            dist/crunchyroll-plus-firefox-mv2.zip
+          if-no-files-found: error
+
+      - name: Attach packages to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/crunchyroll-plus-chrome-mv3.zip
+            dist/crunchyroll-plus-firefox-mv2.zip

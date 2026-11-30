@@ -1,5 +1,6 @@
 .chrome-test-profile/
 tests/screenshots/
+dist/
 .DS_Store
 
 .agents/
