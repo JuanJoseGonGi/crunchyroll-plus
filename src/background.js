@@ -8,6 +8,7 @@ import { fetchAnimeToshoMetadata } from './animetosho-metadata.js';
 import {
   bridgeAuthHeaders,
   bridgeBaseUrl,
+  buildSubdivxSeriesKey,
   buildSubdivxTitles,
   isSubdivxConfigured,
   mapSubdivxItem,
@@ -490,7 +491,7 @@ function withTimeout(promise, ms) {
   ]);
 }
 
-async function searchSubdivx(settings, query, season, episode, titles = []) {
+async function searchSubdivx(settings, query, season, episode, titles = [], seriesKey = null) {
   const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
   if (!base) return [];
 
@@ -508,6 +509,7 @@ async function searchSubdivx(settings, query, season, episode, titles = []) {
       body: JSON.stringify({
         query,
         titles: candidates,
+        seriesKey,
         season: Number(season) || null,
         episode: Number(episode) || null
       }),
@@ -592,6 +594,7 @@ async function handleSearchFansubs(query, season, episode) {
   if (subdivxConfigured) providers.push('Subdivx');
 
   let romajiTitle = null;
+  let anilistId = null;
   let resolvedIds = null;
   let animeTosho = null;
   const [ratingResult, animeToshoResult] = await Promise.allSettled([
@@ -602,6 +605,7 @@ async function handleSearchFansubs(query, season, episode) {
     const meta = ratingResult.status === 'fulfilled' ? ratingResult.value : null;
     animeTosho = animeToshoResult.status === 'fulfilled' ? animeToshoResult.value : null;
     if (meta?.rating?.id) {
+      anilistId = meta.rating.id;
       resolvedIds = await resolveIdsFromAniList(meta.rating.id);
     }
     if (meta?.rating?.romaji && normalizeTitle(meta.rating.romaji) !== normalizeTitle(query)) {
@@ -624,8 +628,11 @@ async function handleSearchFansubs(query, season, episode) {
   // order sent and picks the episode from the pack at download time, so it does
   // not need the per-query loop below.
   const subdivxTitles = buildSubdivxTitles(query, romajiTitle, animeToshoTitle);
+  // The bridge caches the winning title per series; without a stable series id it
+  // refuses to cache, because two shows sharing a query string must not collide.
+  const subdivxSeriesKey = buildSubdivxSeriesKey(anilistId, resolvedIds?.imdb_id);
   const subdivxPromise = subdivxConfigured
-    ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles)
+    ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles, subdivxSeriesKey)
     : null;
 
   const combined = [];

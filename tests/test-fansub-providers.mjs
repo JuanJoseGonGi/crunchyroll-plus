@@ -16,6 +16,7 @@ import {
   bridgeAuthHeaders,
   bridgeBaseUrl,
   buildSubdivxQueries,
+  buildSubdivxSeriesKey,
   buildSubdivxTitles,
   isSubdivxConfigured,
   mapSubdivxItem,
@@ -106,6 +107,14 @@ function testSubdivxTitles() {
   assert.deepEqual(buildSubdivxTitles(null, '', '   '), []);
 }
 
+function testSubdivxSeriesKey() {
+  assert.equal(buildSubdivxSeriesKey(18886, 'tt1234567'), 'anilist:18886');
+  assert.equal(buildSubdivxSeriesKey(null, 'tt1234567'), 'imdb:tt1234567');
+  assert.equal(buildSubdivxSeriesKey(0, '  tt1234567  '), 'imdb:tt1234567');
+  assert.equal(buildSubdivxSeriesKey(null, null), null);
+  assert.equal(buildSubdivxSeriesKey('', '   '), null);
+}
+
 function testSubdivxMapping() {
   const item = mapSubdivxItem(
     {
@@ -190,6 +199,9 @@ async function run() {
 
   testSubdivxTitles();
   console.log('PASS: Subdivx title candidates');
+
+  testSubdivxSeriesKey();
+  console.log('PASS: Subdivx series key');
 
   testSubdivxMapping();
   console.log('PASS: Subdivx item mapping');

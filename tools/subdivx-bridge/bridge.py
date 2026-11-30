@@ -7,11 +7,12 @@ exposes the small JSON API the extension calls:
 
     GET  /health
     POST /warmup                 {}                      (keeps the Cloudflare session warm)
-    POST /subtitles/search       {"query": "...", "titles": ["..."], "season": 1, "episode": 2}
+    POST /subtitles/search       {"query": "...", "titles": ["..."], "seriesKey": "anilist:18886", "season": 1, "episode": 2}
     GET  /subtitles/<id>/download?season=1&episode=2
 
 `titles` carries the caller's candidate series names in preference order; the
-bridge tries each until one returns results and remembers the winner.
+bridge tries each until one returns results and remembers the winner, keyed by
+`seriesKey` so two shows with the same title never share an entry.
 
 It stores nothing: subtitles are read from the ZIP in memory and returned as
 text. Run it on a machine with a residential egress or a proxy; a datacenter IP
@@ -51,6 +52,7 @@ BASE_URL = "https://www.subdivx.com"
 DEFAULT_PORT = 8787
 MAX_BODY_BYTES = 64 * 1024
 MAX_QUERY_CHARS = 200
+MAX_SERIES_KEY_CHARS = 80
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 SEARCH_JS = r"""
@@ -320,17 +322,24 @@ class SubdivxBrowser:
         payload["warmedMs"] = warmed_ms
         return payload
 
-    def search(self, titles, season: int | None, episode: int | None) -> dict:
+    def search(
+        self,
+        titles,
+        season: int | None,
+        episode: int | None,
+        series_key: str | None = None,
+    ) -> dict:
         candidates = normalize_titles(titles)
         if not candidates:
             raise ValueError("query is required")
         requested = candidates[0]
+        cache_key = str(series_key or "").strip()[:MAX_SERIES_KEY_CHARS]
         with self.lock:
             self._ensure()
             # The title that already won for this series goes first: re-trying
             # the losers costs latency, and the extension only grants 8 s when
             # another provider already has the exact episode.
-            remembered = self.title_cache.get(requested)
+            remembered = self.title_cache.get(cache_key)
             cached = bool(remembered)
             if remembered:
                 candidates = [remembered] + [
@@ -370,8 +379,14 @@ class SubdivxBrowser:
                 if result.get("message"):
                     logging.info("subdivx message for %r: %s", current, result.get("message"))
 
-            if collected and used_title.lower() != requested.lower():
-                self.title_cache.put(requested, used_title)
+            if cache_key:
+                if collected and used_title.lower() != requested.lower():
+                    self.title_cache.put(cache_key, used_title)
+                elif remembered:
+                    # The remembered title stopped producing results (or the
+                    # primary won again): drop it instead of keeping a dead
+                    # entry in the preferred slot until the TTL expires.
+                    self.title_cache.delete(cache_key)
 
             classified = classify_search(collected, errors, messages)
             if classified["ok"] is False:
@@ -626,7 +641,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 raise ValueError("query is required")
             season = _optional_int(payload.get("season"))
             episode = _optional_int(payload.get("episode"))
-            self._send_json(200, BROWSER.search(titles or [query], season, episode))
+            series_key = str(payload.get("seriesKey") or "").strip()
+            self._send_json(200, BROWSER.search(titles or [query], season, episode, series_key))
         except Exception as err:  # noqa: BLE001
             self._handle_error(err)
 

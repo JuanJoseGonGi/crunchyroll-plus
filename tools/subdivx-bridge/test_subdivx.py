@@ -207,20 +207,30 @@ class TitleCandidateTests(unittest.TestCase):
 
 
 class TitleCacheTests(unittest.TestCase):
-    def test_remembers_the_winning_title(self):
+    def test_remembers_under_the_series_key(self):
         cache = TitleCache(ttl=100, max_entries=2, clock=lambda: 1000.0)
-        cache.put("Frieren", "Sousou no Frieren")
-        self.assertEqual(cache.get("frieren"), "Sousou no Frieren")
-        self.assertIsNone(cache.get("unknown"))
+        cache.put("anilist:18886", "Sousou no Frieren")
+        self.assertEqual(cache.get("anilist:18886"), "Sousou no Frieren")
+        self.assertEqual(cache.get("ANILIST:18886"), "Sousou no Frieren")
+        self.assertIsNone(cache.get("anilist:999"))
+
+    def test_requires_a_key(self):
+        # R3-002: without a series identity two shows searched under the same
+        # title string would share an entry, so no key means no cache at all.
+        cache = TitleCache(ttl=100, max_entries=2, clock=lambda: 1000.0)
+        cache.put(None, "Sousou no Frieren")
+        cache.put("   ", "Sousou no Frieren")
+        self.assertIsNone(cache.get(None))
+        self.assertIsNone(cache.get(""))
 
     def test_expires_after_the_ttl(self):
         now = [1000.0]
         cache = TitleCache(ttl=100, max_entries=4, clock=lambda: now[0])
-        cache.put("Frieren", "Sousou no Frieren")
+        cache.put("anilist:1", "Sousou no Frieren")
         now[0] += 99
-        self.assertEqual(cache.get("Frieren"), "Sousou no Frieren")
+        self.assertEqual(cache.get("anilist:1"), "Sousou no Frieren")
         now[0] += 2
-        self.assertIsNone(cache.get("Frieren"))
+        self.assertIsNone(cache.get("anilist:1"))
 
     def test_evicts_the_least_recently_used(self):
         cache = TitleCache(ttl=1000, max_entries=2, clock=lambda: 1000.0)
@@ -232,10 +242,12 @@ class TitleCacheTests(unittest.TestCase):
         self.assertIsNone(cache.get("b"))
         self.assertEqual(cache.get("c"), "gamma")
 
-    def test_does_not_store_identity_mappings(self):
-        cache = TitleCache(ttl=100, max_entries=4, clock=lambda: 1000.0)
-        cache.put("Frieren", "frieren")
-        self.assertIsNone(cache.get("Frieren"))
+    def test_delete_removes_the_entry(self):
+        cache = TitleCache(ttl=1000, max_entries=4, clock=lambda: 1000.0)
+        cache.put("anilist:1", "Sousou no Frieren")
+        cache.delete("anilist:1")
+        self.assertIsNone(cache.get("anilist:1"))
+        cache.delete("missing")
 
 
 WEBVTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n"

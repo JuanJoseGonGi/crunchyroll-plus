@@ -32,8 +32,8 @@ class StubBrowser:
         payload["warmedMs"] = 1
         return payload
 
-    def search(self, titles, season, episode):
-        self.searches.append({"titles": titles, "season": season, "episode": episode})
+    def search(self, titles, season, episode, series_key=None):
+        self.searches.append({"titles": titles, "season": season, "episode": episode, "series_key": series_key})
         return {
             "ok": True,
             "query": titles[0],
@@ -115,6 +115,18 @@ class SearchBodyTests(ServerTestCase):
         self.assertEqual(self.stub.searches[0]["titles"], ["Frieren", "Sousou no Frieren"])
         self.assertEqual(self.stub.searches[0]["episode"], 2)
 
+    def test_series_key_reaches_the_browser(self):
+        self.request(
+            "POST",
+            "/subtitles/search",
+            {"query": "Frieren", "titles": ["Frieren"], "seriesKey": "anilist:18886"},
+            token=self.token,
+        )
+        self.assertEqual(self.stub.searches[0]["series_key"], "anilist:18886")
+
+        self.request("POST", "/subtitles/search", {"query": "Frieren"}, token=self.token)
+        self.assertEqual(self.stub.searches[1]["series_key"], "")
+
     def test_query_only_callers_still_work(self):
         status, _ = self.request(
             "POST", "/subtitles/search", {"query": "Sousou.no.Frieren", "season": 1}, token=self.token
@@ -179,6 +191,81 @@ class ActivityTests(ServerTestCase):
         self.age_everything()
         self.request("POST", "/warmup", token=self.token)
         self.assertGreater(self.server._last_warm, time.monotonic() - 300)
+
+
+class FakeSearchPage:
+    """Just enough page for SubdivxBrowser.search: results per search term."""
+
+    def __init__(self, results):
+        self.results = results
+        self.queries = []
+
+    def evaluate(self, script, payload):
+        self.queries.append(payload["query"])
+        items = self.results.get(payload["query"], [])
+        return {"items": items, "version": "462"}
+
+    def is_closed(self):
+        return False
+
+
+def pack(title):
+    return {"id": 687407, "titulo": title, "descripcion": "28 capítulos", "descargas": 400, "nick": "Nanao"}
+
+
+def make_browser(results):
+    browser = object.__new__(bridge.SubdivxBrowser)
+    browser.lock = threading.Lock()
+    browser._page = FakeSearchPage(results)
+    browser._version = ""
+    browser._last_solve_ms = None
+    browser.max_queries = 2
+    browser.max_attempts = 4
+    browser.title_cache = bridge.TitleCache(ttl=1000, max_entries=8)
+    browser._ensure = lambda: None
+    browser._throttle = lambda: None
+    return browser
+
+
+class TitleCacheWiringTests(unittest.TestCase):
+    """R3-002 / R4-1 at the call site, not just in the cache class."""
+
+    def test_a_winning_fallback_title_is_cached_under_the_series_key(self):
+        browser = make_browser({"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]})
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        self.assertEqual(browser.title_cache.get("anilist:18886"), "Sousou no Frieren")
+        self.assertEqual(
+            browser._page.queries,
+            ["Frieren", "Frieren S01E01", "Sousou no Frieren"],
+        )
+
+    def test_without_a_series_key_nothing_is_cached(self):
+        browser = make_browser({"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]})
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key=None)
+        self.assertEqual(len(browser.title_cache._entries), 0)
+
+    def test_the_cached_winner_is_tried_first(self):
+        results = {"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]}
+        browser = make_browser(results)
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        browser._page.queries.clear()
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        self.assertEqual(browser._page.queries, ["Sousou no Frieren"])
+
+    def test_a_dead_cached_winner_is_dropped(self):
+        # R4-1: this is what kept a stale title in the preferred slot for 6 h.
+        results = {"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]}
+        browser = make_browser(results)
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        results["Sousou no Frieren"] = []
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        self.assertIsNone(browser.title_cache.get("anilist:18886"))
+
+    def test_two_series_with_the_same_title_do_not_share_an_entry(self):
+        results = {"Frieren": [], "Frieren S01E01": [], "Sousou no Frieren": [pack("Sousou no Frieren S01")]}
+        browser = make_browser(results)
+        browser.search(["Frieren", "Sousou no Frieren"], 1, 1, series_key="anilist:18886")
+        self.assertIsNone(browser.title_cache.get("anilist:999"))
 
 
 class KeepaliveTests(unittest.TestCase):

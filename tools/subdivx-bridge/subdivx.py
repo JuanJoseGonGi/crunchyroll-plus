@@ -140,11 +140,15 @@ def plan_search_attempts(
 
 
 class TitleCache:
-    """Remember which candidate title produced results for a requested series.
+    """Remember which candidate title worked, keyed by the series identity.
 
-    The extension sends several candidates; once one wins, trying the losers
-    again on the next search only costs latency. TTL bounds staleness, the LRU
-    cap bounds memory, and a caller-supplied clock keeps it unit-testable.
+    The key is a series id (`anilist:<id>` / `imdb:<id>`), never the caller's
+    title string: two different shows searched under the same string would share
+    an entry, and because the search stops at the first non-empty result one
+    show's subtitles could come back for the other. No key means no caching.
+
+    TTL bounds staleness, the LRU cap bounds memory, and a caller-supplied clock
+    keeps it unit-testable.
     """
 
     def __init__(self, ttl: float = 6 * 3600.0, max_entries: int = 256, clock=None) -> None:
@@ -154,33 +158,37 @@ class TitleCache:
         self._entries: OrderedDict[str, tuple[float, str]] = OrderedDict()
 
     @staticmethod
-    def _key(title: str | None) -> str:
-        return normalize_query(title).lower()
+    def _key(key: str | None) -> str:
+        return str(key or "").strip().lower()
 
-    def get(self, title: str | None) -> str | None:
-        key = self._key(title)
-        if not key:
+    def get(self, key: str | None) -> str | None:
+        normalized = self._key(key)
+        if not normalized:
             return None
-        entry = self._entries.get(key)
+        entry = self._entries.get(normalized)
         if entry is None:
             return None
         stored_at, winner = entry
         if self.ttl > 0 and self._clock() - stored_at >= self.ttl:
-            self._entries.pop(key, None)
+            self._entries.pop(normalized, None)
             return None
-        self._entries.move_to_end(key)
+        self._entries.move_to_end(normalized)
         return winner
 
-    def put(self, requested: str | None, winner: str | None) -> None:
-        key = self._key(requested)
+    def put(self, key: str | None, winner: str | None) -> None:
+        normalized = self._key(key)
         value = normalize_query(winner)
-        # An identity mapping would cost a lookup to learn nothing, and ttl <= 0 disables the cache.
-        if not key or not value or self.ttl <= 0 or self._key(value) == key:
+        if not normalized or not value or self.ttl <= 0:
             return
-        self._entries[key] = (self._clock(), value)
-        self._entries.move_to_end(key)
+        self._entries[normalized] = (self._clock(), value)
+        self._entries.move_to_end(normalized)
         while len(self._entries) > self.max_entries:
             self._entries.popitem(last=False)
+
+    def delete(self, key: str | None) -> None:
+        normalized = self._key(key)
+        if normalized:
+            self._entries.pop(normalized, None)
 
 
 def parse_ajax_items(payload) -> list[dict]:

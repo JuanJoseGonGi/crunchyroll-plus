@@ -31,6 +31,9 @@ export function cleanSubdivxTitle(raw) {
 // Subdivx stores a series under one title, and which one it is (the user's
 // query, the AniList romaji, the AnimeTosho canonical name) is not knowable
 // here. Send the candidates in preference order and let the bridge try them.
+// Subdivx stores a series under one title, and which one it is (the user's
+// query, the AniList romaji, the AnimeTosho canonical name) is not knowable
+// here. Send the candidates in preference order and let the bridge try them.
 export function buildSubdivxTitles(...candidates) {
   const seen = new Set();
   const titles = [];
@@ -44,6 +47,17 @@ export function buildSubdivxTitles(...candidates) {
     if (titles.length >= 4) break;
   }
   return titles;
+}
+
+// The bridge remembers which candidate title worked, and it must not share that
+// entry between two shows that happen to be searched under the same string.
+// A stable series id is the only safe key; without one the bridge caches nothing.
+export function buildSubdivxSeriesKey(anilistId, imdbId = null) {
+  const anilist = String(anilistId ?? '').trim();
+  if (anilist && anilist !== '0') return `anilist:${anilist}`;
+  const imdb = String(imdbId ?? '').trim();
+  if (imdb) return `imdb:${imdb}`;
+  return null;
 }
 
 export function buildSubdivxQueries(query, season, episode) {

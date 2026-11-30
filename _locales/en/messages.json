@@ -29,6 +29,7 @@
 
   "linkGetKey": { "message": "get key" },
   "placeholderOptional": { "message": "Optional" },
+  "placeholderBridgeToken": { "message": "Required by the bridge" },
   "placeholderFilterList": { "message": "Filter list..." },
   "btnClear": { "message": "Clear" },
   "btnConfirm": { "message": "Confirm?" },
