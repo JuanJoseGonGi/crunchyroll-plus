@@ -284,3 +284,27 @@ body {
   outline: 2px solid #ff944d;
   outline-offset: 2px;
 }
+
+.subdivx-status {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+
+details.advanced {
+  margin-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 8px;
+}
+
+details.advanced summary {
+  cursor: pointer;
+  font-size: 12px;
+  opacity: 0.8;
+  user-select: none;
+}
+
+details.advanced[open] summary {
+  margin-bottom: 8px;
+}

@@ -60,14 +60,14 @@ popup ──▶ background (SW)
 
 | ID | Tarea | Spec | Estado |
 | --- | --- | --- | --- |
-| C1 | Lector de ZIP con `DecompressionStream` (sin dependencias) + tests | S1 | pendiente |
-| C2 | `src/subdivx-protocol.js`: versión, token, cuerpo de búsqueda, mapeo de `aaData` (puro) + tests | S1 | pendiente |
-| C3 | `src/subdivx-client.js`: content script en subdivx.com, protocolo en page context | S2 | pendiente |
-| C4 | Background: gestor de pestaña (abrir/reutilizar/cerrar), búsqueda y descarga por mensajes | S2 | pendiente |
-| C5 | Caché local IndexedDB por `(id, temporada, episodio)` | S3 | pendiente |
-| C6 | Popup y manifest: fuera URL/token, estado de Subdivx, permiso de host | S4 | pendiente |
+| C1 | Lector de ZIP con `DecompressionStream` (sin dependencias) + tests | S1 | hecho |
+| C2 | `src/subdivx-protocol.js`: versión, token, cuerpo de búsqueda, mapeo de `aaData` (puro) + tests | S1 | hecho |
+| C3 | `src/subdivx-client.js`: content script en subdivx.com, protocolo en page context | S2 | hecho |
+| C4 | Background: gestor de pestaña (abrir/reutilizar/cerrar), búsqueda y descarga por mensajes | S2 | hecho |
+| C5 | Caché local IndexedDB por `(id, temporada, episodio)` | S3 | hecho |
+| C6 | Popup y manifest: fuera URL/token, estado de Subdivx, permiso de host | S4 | hecho |
 | C7 | Prueba real: e2e contra subdivx.com con la extensión cargada | S5 | pendiente |
-| C8 | Retirar el bridge del camino de ejecución; dejarlo en `tools/` como respaldo documentado | S4 | pendiente |
+| C8 | Retirar el bridge del camino de ejecución; dejarlo en `tools/` como respaldo documentado | S4 | hecho |
 
 ## Specs
 
@@ -87,3 +87,20 @@ popup ──▶ background (SW)
   en lugar de hacerlo con un backend" — y la decisión: cliente + caché local, sin backend.
 - L2: evidencia del spike (780 ms búsqueda, 462 ms descarga de 1.288.326 bytes) medida en un
   navegador real desde `subdivx.com`.
+
+## Evidencia de ejecución
+
+- C1: `node tests/test-subdivx-zip.mjs` -> 7 grupos OK, construyendo ZIPs reales con `node:zlib`.
+  Contra el ZIP real de Subdivx: 28 entradas, `deflate-raw` OK, 391.366 caracteres.
+- C2: `node tests/test-subdivx-protocol.mjs` -> 6 grupos OK (versión, desafío, cuerpo, mapeo,
+  temporada/episodio, ranking).
+- C3, en la extensión cargada sobre subdivx.com: `SUBDIVX_SEARCH` 910 ms -> `687407`;
+  `SUBDIVX_DOWNLOAD` 587 ms -> `pickedBy=episode`, 391.366 caracteres.
+- C4, sin bridge configurado: `SEARCH_FANSUBS` -> `subdivx:687407` en 1.042 ms, pestaña reutilizada.
+- C5: búsqueda fría escribe una entrada; con la pestaña de Subdivx cerrada, la repetición devuelve
+  el item sin crear pestaña (`servedFromCache=true`).
+- C6: el popup muestra "Subdivx / No setup needed: it activates on search" y `Advanced` colapsado
+  con URL y token dentro (captura en `tests/screenshots/`).
+- Nota operativa que costó varias rondas: al iterar sobre un service worker MV3 cargado con
+  `--load-extension`, Chrome cachea el script en `<perfil>/Default/Service Worker`; hay que borrar
+  ese directorio o subir la versión del manifest, o se ejecuta código viejo sin ningún aviso.

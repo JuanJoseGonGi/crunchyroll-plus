@@ -76,10 +76,43 @@ function bindSettingsToUI() {
     el.value = currentSettings[fieldId] || '';
     el.addEventListener('change', () => {
       const value = el.value.trim();
-      if (fieldId === 'subdivxBridgeUrl') ensureBridgePermission(value);
+      if (fieldId === 'subdivxBridgeUrl') {
+        ensureBridgePermission(value);
+        refreshSubdivxStatus();
+      }
       savePartial({ [fieldId]: value });
     });
   }
+
+  refreshSubdivxStatus();
+
+function subdivxLabel(key, fallback) {
+  try {
+    return chrome.i18n?.getMessage?.(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Subdivx needs no configuration: the work happens in the user's own browser.
+// The status line exists so the panel is not silent about it.
+async function refreshSubdivxStatus() {
+  const el = document.getElementById('subdivxStatus');
+  if (!el) return;
+  if (String(currentSettings.subdivxBridgeUrl || '').trim()) {
+    el.textContent = subdivxLabel('subdivxStatusBridge', 'Bridge propio configurado');
+    return;
+  }
+  let open = false;
+  try {
+    open = (await chrome.tabs.query({ url: 'https://www.subdivx.com/*' })).length > 0;
+  } catch {
+    open = false;
+  }
+  el.textContent = open
+    ? subdivxLabel('subdivxStatusReady', 'Listo')
+    : subdivxLabel('subdivxStatusIdle', 'Sin configuración: se activa al buscar');
+}
 
   const targetLangEl = document.getElementById('targetLanguage');
   if (targetLangEl) {
