@@ -1,9 +1,9 @@
-// Crunchyroll+ Catalog Rating Filter, Subtitle Badges & History/Dropped Manager
-// Runs on https://www.crunchyroll.com/*
-
+// Catalog rating filter, subtitle badges, and per-profile dismissed anime manager.
 (function () {
   if (window.__CRPLUS_CATALOG_LOADED__) return;
   window.__CRPLUS_CATALOG_LOADED__ = true;
+
+  const t = window.CRPlusI18n ? window.CRPlusI18n.t : (k) => k;
 
   let settings = {
     showFilterBar: true,
@@ -152,8 +152,8 @@
       if (info) {
         pendingDeletes.delete(requestId);
         const msg = ok
-          ? `Ocultado y borrado del historial: "${info.title}"`
-          : `Ocultado localmente (no se pudo borrar en Crunchyroll): "${info.title}"`;
+          ? t('toastHiddenDeleted', info.title)
+          : t('toastHiddenDeleteFailed', info.title);
         showToast(msg, info.onUndo);
       }
     }
@@ -393,13 +393,13 @@
       thumbAnchor.style.position = 'relative';
     }
 
-    // 1. Add "✕ No me gustó / Quitar" button
+    // Dismiss button
     if (!thumbAnchor.querySelector('.crplus-drop-btn')) {
       const dropBtn = document.createElement('button');
       dropBtn.type = 'button';
       dropBtn.className = 'crplus-drop-btn';
-      dropBtn.setAttribute('aria-label', `Ocultar ${info.title} y quitar del historial`);
-      dropBtn.title = 'Ocultar / No me gustó (quitar del historial)';
+      dropBtn.setAttribute('aria-label', `${t('btnHideAnime')}: ${info.title}`);
+      dropBtn.title = t('btnHideAnime');
       dropBtn.innerHTML = '✕';
       dropBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -471,17 +471,15 @@
       const tier = score >= 8.0 ? 'high' : score >= 7.0 ? 'mid' : 'low';
       const sourceLabel = card.dataset.crplusScore ? 'AniList' : 'CR';
       parts.push(
-        `<span class="crplus-badge crplus-score-${tier}" title="Valoración (${sourceLabel})">★ ${score.toFixed(
+        `<span class="crplus-badge crplus-score-${tier}" title="Rating (${sourceLabel})">★ ${score.toFixed(
           1
         )}</span>`
       );
     }
     if (hasEs === '1') {
-      parts.push(`<span class="crplus-badge crplus-sub-es" title="Tiene subtítulos en español">Sub ES</span>`);
+      parts.push(`<span class="crplus-badge crplus-sub-es">${escapeHtml(t('badgeHasSub'))}</span>`);
     } else if (hasEs === '0') {
-      parts.push(
-        `<span class="crplus-badge crplus-sub-no-es" title="Sin subtítulos oficiales en español (Crunchyroll+ puede traducirlo)">Sin ES</span>`
-      );
+      parts.push(`<span class="crplus-badge crplus-sub-no-es">${escapeHtml(t('badgeNoSub'))}</span>`);
     }
 
     badgeWrap.innerHTML = parts.join('');
@@ -524,7 +522,7 @@
     if (settings.syncDeleteWithCrunchyroll && contentIdToDelete) {
       const requestId = `del_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       pendingDeletes.set(requestId, { title: info.title, onUndo });
-      showToast(`Ocultado: "${info.title}" (borrando del historial...)`, onUndo);
+      showToast(t('toastHiddenDeleting', info.title), onUndo);
       window.postMessage(
         {
           source: 'CRPLUS_CS',
@@ -535,7 +533,7 @@
         window.location.origin
       );
     } else {
-      showToast(`Ocultado localmente: "${info.title}"`, onUndo);
+      showToast(t('toastHiddenLocal', info.title), onUndo);
     }
   }
 
@@ -612,37 +610,37 @@
     filterBarEl.classList.toggle('collapsed', filterState.collapsed);
     filterBarEl.innerHTML = `
       <button type="button" id="crplus-fb-pill" class="crplus-fb-pill" aria-expanded="${!filterState.collapsed}" aria-controls="crplus-fb-panel">
-        <span id="crplus-fb-summary" class="crplus-fb-summary">Filtros</span>
+        <span id="crplus-fb-summary" class="crplus-fb-summary">${escapeHtml(t('filtersTitle'))}</span>
         <span class="crplus-fb-chevron" aria-hidden="true">▴</span>
       </button>
-      <div id="crplus-fb-panel" class="crplus-fb-panel" role="dialog" aria-label="Filtros de catálogo" ${filterState.collapsed ? 'hidden' : ''}>
+      <div id="crplus-fb-panel" class="crplus-fb-panel" role="dialog" aria-label="${escapeHtml(t('filtersTitle'))}" ${filterState.collapsed ? 'hidden' : ''}>
         <div class="crplus-fb-header">
-          <strong>Filtros</strong>
+          <strong>${escapeHtml(t('filtersTitle'))}</strong>
           <div class="crplus-fb-actions">
-            <button type="button" id="crplus-fb-reset" class="crplus-fb-reset" hidden>Restablecer</button>
-            <button type="button" id="crplus-fb-close" class="crplus-fb-icon-btn" aria-label="Cerrar filtros">✕</button>
+            <button type="button" id="crplus-fb-reset" class="crplus-fb-reset" hidden>${escapeHtml(t('filtersReset'))}</button>
+            <button type="button" id="crplus-fb-close" class="crplus-fb-icon-btn" aria-label="Close">✕</button>
           </div>
         </div>
         <div class="crplus-fb-body">
           <label class="crplus-fb-field">
-            <span>Nota mín.: <strong id="crplus-fb-rating-val">${filterState.minRating.toFixed(1)}</strong> ★</span>
+            <span>${escapeHtml(t('filtersMinRating'))}: <strong id="crplus-fb-rating-val">${filterState.minRating.toFixed(1)}</strong> ★</span>
             <input id="crplus-fb-rating" type="range" min="0" max="9.5" step="0.5" value="${filterState.minRating}" />
           </label>
           <label class="crplus-fb-field">
-            <span>Orden</span>
+            <span>${escapeHtml(t('filtersSort'))}</span>
             <select id="crplus-fb-sort">
-              <option value="default">Original</option>
-              <option value="rating_desc">Mayor nota</option>
-              <option value="rating_asc">Menor nota</option>
+              <option value="default">${escapeHtml(t('sortDefault'))}</option>
+              <option value="rating_desc">${escapeHtml(t('sortRatingDesc'))}</option>
+              <option value="rating_asc">${escapeHtml(t('sortRatingAsc'))}</option>
             </select>
           </label>
           <label class="crplus-fb-check">
             <input id="crplus-fb-es" type="checkbox" />
-            <span>Solo Sub ES</span>
+            <span>${escapeHtml(t('filtersOnlyTargetSub'))}</span>
           </label>
           <label class="crplus-fb-check">
             <input id="crplus-fb-dropped" type="checkbox" ${filterState.hideDropped ? 'checked' : ''} />
-            <span>Ocultar descartados</span>
+            <span>${escapeHtml(t('filtersHideDismissed'))}</span>
           </label>
         </div>
       </div>
@@ -725,13 +723,13 @@
     const resetBtn = filterBarEl.querySelector('#crplus-fb-reset');
     const chips = [];
     if (filterState.minRating > 0) chips.push(`★ ${filterState.minRating.toFixed(1)}+`);
-    if (filterState.onlySpanishSubs) chips.push('Sub ES');
-    if (filterState.sortBy === 'rating_desc') chips.push('↓ Nota');
-    if (filterState.sortBy === 'rating_asc') chips.push('↑ Nota');
+    if (filterState.onlySpanishSubs) chips.push(t('badgeHasSub'));
+    if (filterState.sortBy === 'rating_desc') chips.push('↓ ★');
+    if (filterState.sortBy === 'rating_asc') chips.push('↑ ★');
 
     const hasActive = chips.length > 0;
     if (summaryEl) {
-      summaryEl.textContent = hasActive ? `Filtros · ${chips.join(' · ')}` : 'Filtros';
+      summaryEl.textContent = hasActive ? `${t('filtersTitle')} · ${chips.join(' · ')}` : t('filtersTitle');
     }
     if (resetBtn) {
       resetBtn.hidden = !hasActive;
@@ -756,7 +754,7 @@
 
     toastEl.innerHTML = `
       <span>${escapeHtml(message)}</span>
-      <button type="button" class="crplus-toast-undo">Deshacer</button>
+      <button type="button" class="crplus-toast-undo">${escapeHtml(t('btnUndo'))}</button>
     `;
     toastEl.classList.add('show');
 

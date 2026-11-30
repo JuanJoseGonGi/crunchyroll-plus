@@ -1,9 +1,9 @@
-// Crunchyroll+ Player (v1.2) — Zero-UI Fansubs, Auto-Sync (alass-style), Tap-to-Sync & Translate
-// Runs inside the Crunchyroll Vilos player iframe (and main frame if video is present).
-
+// Player subtitle overlay, fansub loader (libass WASM + DOM fallback), auto-sync, and translation.
 (function () {
   if (window.__CRPLUS_PLAYER_LOADED__) return;
   window.__CRPLUS_PLAYER_LOADED__ = true;
+
+  const t = window.CRPlusI18n ? window.CRPlusI18n.t : (k) => k;
 
   let settings = {
     autoTranslateWhenNoEs: true,
@@ -159,7 +159,7 @@
       if (comm?.ok && comm.match) {
         const applied = await downloadAndApplyFansub(comm.match, {
           forcedOffset: comm.match.offsetSec,
-          sourceLabel: 'Comunidad'
+          sourceLabel: 'Community'
         });
         if (applied) return;
       }
@@ -181,8 +181,8 @@
     // 3. Fallback: auto-translate if official Spanish is missing
     if (!hasOfficialSpanish && settings.autoTranslateWhenNoEs && referenceCues.length > 0) {
       activateTranslateMode();
-      showNotice('Subtítulos traducidos al español automáticamente', [
-        { label: 'Fansubs', onClick: () => openMenu(false) }
+      showNotice(t('noticeAutoTranslated'), [
+        { label: t('playerFansubsHeading'), onClick: () => openMenu(false) }
       ]);
     } else if (dualMode && referenceCues.length > 0) {
       activateTranslateMode();
@@ -335,7 +335,7 @@
     const detectedFormat = format || (isAss ? 'ass' : 'vtt');
     const parsed = parseSubtitles(rawText, detectedFormat);
     if (parsed.length === 0) {
-      showNotice('El archivo de subtítulos no contiene líneas válidas.');
+      showNotice(t('noticeInvalidSubFile'));
       return;
     }
 
@@ -372,11 +372,11 @@
     updateMenuUI();
     renderCurrentCues();
 
-    const label = opts.sourceLabel || filename || 'Fansub ES';
-    const msg = syncNote ? `${label} · ${syncNote}` : `${label} cargado (${cues.length} líneas)`;
+    const label = opts.sourceLabel || filename || t('modeFansub');
+    const msg = syncNote ? `${label} · ${syncNote}` : t('noticeLoadedCues', [label, cues.length]);
     showNotice(msg, [
-      { label: 'Desincronizado', onClick: () => openMenu(true) },
-      { label: 'Cambiar', onClick: () => openMenu(false) }
+      { label: t('noticeOutOfSync'), onClick: () => openMenu(true) },
+      { label: t('noticeChange'), onClick: () => openMenu(false) }
     ]);
   }
 
@@ -459,7 +459,7 @@
     updateOffsetUI();
     updateTapSyncPreview();
     renderCurrentCues();
-    showNotice(`Sincronizado en ${formatOffset(offsetSec)}`);
+    showNotice(t('noticeSyncedAt', formatOffset(offsetSec)));
   }
 
   function formatOffset(sec) {
@@ -764,11 +764,11 @@
       if (e.key === 'g' || e.key === 'G') {
         e.preventDefault();
         adjustOffset(-0.1);
-        showNotice(`Sincronización ${formatOffset(offsetSec)}`);
+        showNotice(t('noticeSyncStatus', formatOffset(offsetSec)));
       } else if (e.key === 'h' || e.key === 'H') {
         e.preventDefault();
         adjustOffset(0.1);
-        showNotice(`Sincronización ${formatOffset(offsetSec)}`);
+        showNotice(t('noticeSyncStatus', formatOffset(offsetSec)));
       } else if ((e.key === 's' || e.key === 'S') && tapToSyncArmed && activeMode === 'fansub') {
         e.preventDefault();
         executeTapToSync();
@@ -846,9 +846,9 @@
       listEl.appendChild(sep);
 
       const items = [
-        { key: 'translate', label: 'Español (Auto)' },
-        { key: 'dual', label: 'Español + EN (Dual)' },
-        { key: 'fansub', label: 'Fansub ES…' }
+        { key: 'translate', label: t('menuItemAutoTranslate') },
+        { key: 'dual', label: t('menuItemDual') },
+        { key: 'fansub', label: t('menuItemFansub') }
       ];
 
       for (const def of items) {
@@ -859,7 +859,7 @@
         row.setAttribute('aria-label', def.label);
         row.setAttribute('aria-checked', 'false');
         row.dataset.crplusItem = def.key;
-        row.innerHTML = `<span class="crplus-native-item-label">${def.label}</span><span class="crplus-native-item-check"></span>`;
+        row.innerHTML = `<span class="crplus-native-item-label">${escapeHtml(def.label)}</span><span class="crplus-native-item-check"></span>`;
         isolatePlayerEvents(row);
 
         const onActivate = (e) => {
@@ -868,12 +868,12 @@
           if (def.key === 'translate') {
             dualMode = false;
             if (referenceCues.length > 0) activateTranslateMode();
-            else showNotice('Reproduce el video para detectar la pista oficial.');
+            else showNotice(t('noticePlayToDetect'));
             closeNativeTrackMenuIfOpen();
           } else if (def.key === 'dual') {
             dualMode = true;
             if (referenceCues.length > 0) activateTranslateMode();
-            else showNotice('Reproduce el video para detectar la pista oficial.');
+            else showNotice(t('noticePlayToDetect'));
             closeNativeTrackMenuIfOpen();
           } else if (def.key === 'fansub') {
             closeNativeTrackMenuIfOpen();
@@ -961,7 +961,7 @@
       dropZoneEl = document.createElement('div');
       dropZoneEl.id = 'crplus-dropzone';
       dropZoneEl.hidden = true;
-      dropZoneEl.textContent = 'Suelta aquí tu archivo de fansub (.ASS, .SRT o .VTT)';
+      dropZoneEl.textContent = t('dropzonePrompt');
       playerRoot.appendChild(dropZoneEl);
       wireDragAndDrop(playerRoot);
     }
@@ -980,7 +980,7 @@
       launcherBtnEl.type = 'button';
       launcherBtnEl.setAttribute('aria-expanded', 'false');
       launcherBtnEl.setAttribute('aria-controls', 'crplus-menu');
-      launcherBtnEl.setAttribute('aria-label', 'Subtítulos y fansubs Crunchyroll+');
+      launcherBtnEl.setAttribute('aria-label', 'Crunchyroll+ Subtitles');
       launcherBtnEl.textContent = 'CC+';
       playerRoot.appendChild(launcherBtnEl);
       mountLauncherFallbackIfNeeded();
@@ -988,73 +988,73 @@
       menuEl = document.createElement('div');
       menuEl.id = 'crplus-menu';
       menuEl.setAttribute('role', 'dialog');
-      menuEl.setAttribute('aria-label', 'Subtítulos y fansubs Crunchyroll+');
+      menuEl.setAttribute('aria-label', 'Crunchyroll+ Subtitles');
       menuEl.hidden = true;
       menuEl.innerHTML = `
         <div class="crplus-menu-header">
-          <strong>Subtítulos ES</strong>
-          <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Cerrar menú">✕</button>
+          <strong>${escapeHtml(t('playerMenuTitle'))}</strong>
+          <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Close">✕</button>
         </div>
 
         <div class="crplus-section">
-          <div class="crplus-mode-group" role="radiogroup" aria-label="Fuente de subtítulos">
-            <button type="button" class="crplus-mode-btn" data-mode="off">Oficial</button>
-            <button type="button" class="crplus-mode-btn" data-mode="translate">Traducir ES</button>
-            <button type="button" class="crplus-mode-btn" data-mode="fansub">Fansub</button>
+          <div class="crplus-mode-group" role="radiogroup" aria-label="Subtitle source">
+            <button type="button" class="crplus-mode-btn" data-mode="off">${escapeHtml(t('modeOfficial'))}</button>
+            <button type="button" class="crplus-mode-btn" data-mode="translate">${escapeHtml(t('modeTranslate'))}</button>
+            <button type="button" class="crplus-mode-btn" data-mode="fansub">${escapeHtml(t('modeFansub'))}</button>
           </div>
           <label class="crplus-inline-check" id="crplus-dual-wrap">
             <input type="checkbox" id="crplus-dual-check" />
-            <span>Mostrar subtítulos duales (ES + EN)</span>
+            <span>${escapeHtml(t('playerDualCheck'))}</span>
           </label>
         </div>
 
         <div class="crplus-section" id="crplus-fansub-section" hidden>
           <div class="crplus-section-head">
-            <span>Fansubs</span>
+            <span>${escapeHtml(t('playerFansubsHeading'))}</span>
             <label class="crplus-link-btn" tabindex="0" role="button">
-              Subir .ASS/.SRT
+              ${escapeHtml(t('playerUploadSub'))}
               <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt" hidden />
             </label>
           </div>
           <form id="crplus-search-form" class="crplus-search-form">
-            <input type="text" id="crplus-q-title" placeholder="Nombre del anime" required />
+            <input type="text" id="crplus-q-title" placeholder="${escapeHtml(t('placeholderAnimeTitle'))}" required />
             <div class="crplus-search-row">
-              <input type="number" id="crplus-q-season" placeholder="T" min="1" aria-label="Temporada" />
-              <input type="number" id="crplus-q-ep" placeholder="Ep" min="1" aria-label="Episodio" />
-              <button type="submit" id="crplus-q-submit" class="crplus-btn-primary">Buscar</button>
+              <input type="number" id="crplus-q-season" placeholder="${escapeHtml(t('placeholderSeason'))}" min="1" aria-label="Season" />
+              <input type="number" id="crplus-q-ep" placeholder="${escapeHtml(t('placeholderEpisode'))}" min="1" aria-label="Episode" />
+              <button type="submit" id="crplus-q-submit" class="crplus-btn-primary">${escapeHtml(t('btnSearch'))}</button>
             </div>
           </form>
           <div id="crplus-search-results" class="crplus-results" aria-live="polite">
-            <p class="crplus-muted">Busca arriba o arrastra un .ASS/.SRT.</p>
+            <p class="crplus-muted">${escapeHtml(t('hintSearchOrDrop'))}</p>
           </div>
         </div>
 
         <div class="crplus-section" id="crplus-sync-section" hidden>
           <button type="button" id="crplus-sync-toggle" class="crplus-accordion-btn" aria-expanded="false">
-            <span>Sincronización (<strong id="crplus-sync-summary" class="crplus-tabular">0.0s</strong>)</span>
+            <span>${escapeHtml(t('syncHeading'))} (<strong id="crplus-sync-summary" class="crplus-tabular">0.0s</strong>)</span>
             <span id="crplus-sync-arrow">▾</span>
           </button>
           <div id="crplus-sync-body" class="crplus-sync-body" hidden>
             <div class="crplus-sync-actions">
-              <button type="button" id="crplus-btn-autosync" class="crplus-btn-secondary">Auto-sync (pista oficial)</button>
-              <button type="button" id="crplus-btn-tapsync" class="crplus-btn-secondary">Tap-to-Sync (S)</button>
+              <button type="button" id="crplus-btn-autosync" class="crplus-btn-secondary">${escapeHtml(t('btnAutoSync'))}</button>
+              <button type="button" id="crplus-btn-tapsync" class="crplus-btn-secondary">${escapeHtml(t('btnTapSync'))}</button>
             </div>
             <div id="crplus-tapsync-box" class="crplus-tapsync-box" hidden>
               <div class="crplus-tapsync-line" id="crplus-tapsync-line"></div>
-              <button type="button" id="crplus-btn-tapsync-now" class="crplus-btn-primary">Está hablando ahora (S)</button>
+              <button type="button" id="crplus-btn-tapsync-now" class="crplus-btn-primary">${escapeHtml(t('btnSpeakingNow'))}</button>
             </div>
-            <div class="crplus-sync-fine" role="group" aria-label="Ajuste fino de sincronización">
+            <div class="crplus-sync-fine" role="group" aria-label="Fine sync adjustment">
               <button type="button" id="crplus-sync-m5" class="crplus-fine-btn">−0.5s</button>
               <button type="button" id="crplus-sync-m1" class="crplus-fine-btn">−0.1s</button>
-              <button type="button" id="crplus-sync-reset" class="crplus-fine-readout crplus-tabular" title="Restablecer a 0.0s">0.0s</button>
+              <button type="button" id="crplus-sync-reset" class="crplus-fine-readout crplus-tabular" title="Reset to 0.0s">0.0s</button>
               <button type="button" id="crplus-sync-p1" class="crplus-fine-btn">+0.1s</button>
               <button type="button" id="crplus-sync-p5" class="crplus-fine-btn">+0.5s</button>
             </div>
-            <p class="crplus-tiny-hint">Teclas: <code>G</code> (−0.1s) · <code>H</code> (+0.1s)</p>
+            <p class="crplus-tiny-hint">${escapeHtml(t('hintKeys'))}</p>
             <div id="crplus-community-vote" class="crplus-vote-row" hidden>
-              <span>¿Quedó bien sincronizado?</span>
-              <button type="button" id="crplus-vote-up" class="crplus-fine-btn">👍 Enviar</button>
-              <button type="button" id="crplus-vote-down" class="crplus-fine-btn">👎 Reportar</button>
+              <span>${escapeHtml(t('noticeVotePrompt'))}</span>
+              <button type="button" id="crplus-vote-up" class="crplus-fine-btn">👍 ${escapeHtml(t('btnVoteUp'))}</button>
+              <button type="button" id="crplus-vote-down" class="crplus-fine-btn">👎 ${escapeHtml(t('btnVoteDown'))}</button>
             </div>
           </div>
         </div>
@@ -1110,7 +1110,7 @@
             activateTranslateMode();
           } else {
             updateMenuUI();
-            showNotice('Aún no se detectó la pista oficial para traducir.');
+            showNotice(t('noticeNoOfficialTrack'));
           }
         } else if (mode === 'fansub') {
           if (activeFansubMeta || (cues.length > 0 && cues[0].translated === cues[0].text)) {
@@ -1157,21 +1157,20 @@
 
     menuEl.querySelector('#crplus-btn-autosync').addEventListener('click', () => {
       if (activeMode !== 'fansub') {
-        showNotice('Carga primero un fansub para usar Auto-sync.');
+        showNotice(t('noticeLoadFansubFirst'));
         return;
       }
       const res = runAutoSyncOnActiveCues();
       if (res.applied) {
-        const splitText = res.split ? ' (intro corregida)' : '';
-        showNotice(`Auto-sync ${formatOffset(res.offsetSec)}${splitText} · confianza ${Math.round(res.confidence * 100)}%`);
+        showNotice(t('noticeAutoSyncResult', [formatOffset(res.offsetSec), Math.round(res.confidence * 100)]));
       } else {
-        showNotice('Auto-sync con baja confianza. Usa Tap-to-Sync o G/H.');
+        showNotice(t('noticeAutoSyncLowConf'));
       }
     });
 
     menuEl.querySelector('#crplus-btn-tapsync').addEventListener('click', () => {
       if (activeMode !== 'fansub') {
-        showNotice('Carga primero un fansub para usar Tap-to-Sync.');
+        showNotice(t('noticeLoadFansubFirst'));
         return;
       }
       tapToSyncArmed = !tapToSyncArmed;
@@ -1204,7 +1203,7 @@
         vote: value
       }
     });
-    showNotice(resp?.ok ? 'Gracias, enviado a la curación comunitaria.' : 'No se pudo enviar el voto.');
+    showNotice(resp?.ok ? t('noticeVoteSent') : t('noticeVoteFailed'));
   }
 
   function setSyncSectionOpen(open) {
@@ -1223,7 +1222,7 @@
     box.hidden = !tapToSyncArmed;
     if (!tapToSyncArmed) return;
     const nextCue = getNextCueForTapSync();
-    lineEl.textContent = nextCue ? `“${nextCue.text.replace(/\n/g, ' ')}”` : 'Reproduce el video para ver la siguiente línea...';
+    lineEl.textContent = nextCue ? `“${nextCue.text.replace(/\n/g, ' ')}”` : t('tapSyncPlayPrompt');
   }
 
   function triggerAutoSearchIfNeeded() {
@@ -1293,8 +1292,8 @@
     const resultsEl = menuEl.querySelector('#crplus-search-results');
     const submitBtn = menuEl.querySelector('#crplus-q-submit');
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Buscando...';
-    resultsEl.innerHTML = '<p class="crplus-muted">Buscando en SubDL / OpenSubtitles...</p>';
+    submitBtn.textContent = t('btnSearching');
+    resultsEl.innerHTML = `<p class="crplus-muted">${escapeHtml(t('hintSearching'))}</p>`;
 
     try {
       const resp = await chrome.runtime.sendMessage({
@@ -1306,18 +1305,16 @@
 
       if (!resp?.ok) {
         if (resp?.code === 'NO_API_KEY') {
-          resultsEl.innerHTML =
-            '<p class="crplus-error">Configura una clave gratuita de <strong>SubDL</strong> u <strong>OpenSubtitles</strong> en el popup de Crunchyroll+, o arrastra un .ASS/.SRT al video.</p>';
+          resultsEl.innerHTML = `<p class="crplus-error">${escapeHtml(t('errorNoApiKey'))}</p>`;
         } else {
-          resultsEl.innerHTML = `<p class="crplus-error">${escapeHtml(resp?.error || 'Error de búsqueda.')}</p>`;
+          resultsEl.innerHTML = `<p class="crplus-error">${escapeHtml(resp?.error || t('errorSearchFailed'))}</p>`;
         }
         return;
       }
 
       const list = resp.subtitles || [];
       if (list.length === 0) {
-        resultsEl.innerHTML =
-          '<p class="crplus-muted">Sin resultados en español. Prueba con el título en inglés o japonés (romaji).</p>';
+        resultsEl.innerHTML = `<p class="crplus-muted">${escapeHtml(t('hintNoResults'))}</p>`;
         return;
       }
 
@@ -1328,10 +1325,11 @@
       for (const item of list) {
         const li = document.createElement('li');
         li.className = 'crplus-subdl-item';
-        const providerTag = item.provider === 'opensubtitles' ? 'OS' : 'SubDL';
+        const providerTag =
+          item.provider === 'opensubtitles' ? 'OS' : item.provider === 'animetosho' ? 'AT' : 'SubDL';
         const meta = [
           providerTag,
-          item.season ? `T${item.season}` : '',
+          item.season ? `S${item.season}` : '',
           item.episode ? `E${item.episode}` : '',
           item.author || ''
         ]
@@ -1343,7 +1341,7 @@
             <span class="crplus-subdl-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
             <span class="crplus-subdl-meta">${escapeHtml(meta)}</span>
           </div>
-          <button type="button" class="crplus-btn-use">Usar</button>
+          <button type="button" class="crplus-btn-use">${escapeHtml(t('btnUse'))}</button>
         `;
 
         const useBtn = li.querySelector('.crplus-btn-use');
@@ -1355,7 +1353,7 @@
             closeMenu();
           } else {
             useBtn.disabled = false;
-            useBtn.textContent = 'Reintentar';
+            useBtn.textContent = t('btnRetry');
           }
         });
 
@@ -1365,7 +1363,7 @@
       resultsEl.appendChild(ul);
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Buscar';
+      submitBtn.textContent = t('btnSearch');
     }
   }
 
@@ -1397,7 +1395,7 @@
       if (file && /\.(ass|ssa|srt|vtt)$/i.test(file.name)) {
         readLocalSubtitleFile(file);
       } else if (file) {
-        showNotice('Formato no soportado (usa .ASS, .SRT o .VTT)');
+        showNotice(t('noticeUnsupportedFormat'));
       }
     });
   }

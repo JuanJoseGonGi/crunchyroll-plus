@@ -46,8 +46,8 @@ fs.mkdirSync(SHOTS_DIR, { recursive: true });
 if (isLoginMode) {
   console.log(`Usando: ${CHROME_BIN}`);
   console.log('Abriendo Chrome for Testing con Crunchyroll+ ya cargada (--load-extension)...');
-  console.log('1. Pasa la verificación de Cloudflare si aparece, inicia sesión en Crunchyroll y elige tu perfil.');
-  console.log('2. Cuando estés en /discover, cierra la ventana de Chrome para guardar la sesión.');
+  console.log('1. Complete login on Crunchyroll and pick your profile.');
+  console.log('2. Once on /discover, close the Chrome window to save the session.');
   const child = spawn(
     CHROME_BIN,
     [
@@ -61,7 +61,7 @@ if (isLoginMode) {
     { stdio: 'inherit' }
   );
   child.on('exit', (code) => {
-    console.log(`Sesión guardada en ${PROFILE_DIR} (exit ${code ?? 0}). Ahora corre: node tests/e2e-live.mjs --headed`);
+    console.log(`Session saved to ${PROFILE_DIR} (exit ${code ?? 0}). Run: node tests/e2e-live.mjs --headed`);
   });
 } else if (isLocalMode) {
   runLocalMv3ExtensionTests().catch((err) => {
@@ -181,7 +181,7 @@ async function runLocalMv3ExtensionTests() {
     }
 
     if (!sw) {
-      throw new Error('Service worker real src/background.js no se registró en Chrome for Testing');
+      throw new Error('MV3 service worker src/background.js failed to register in Chrome for Testing');
     }
 
     const extId = new URL(sw.url).host;
@@ -271,7 +271,7 @@ async function runLocalMv3ExtensionTests() {
     if (profileCheck.p1Count !== 1 || profileCheck.p2Count !== 0) {
       failures.push(`Profile isolation failed: ${JSON.stringify(profileCheck)}`);
     }
-    if (uiCheck.badge !== 'ProfileA' || uiCheck.countBefore !== '1' || uiCheck.step1Label !== '¿Confirmar?' || uiCheck.countAfterStep1 !== '1' || uiCheck.countAfterStep2 !== '0') {
+    if (uiCheck.badge !== 'ProfileA' || uiCheck.countBefore !== '1' || uiCheck.step1Label !== 'Confirm?' || uiCheck.countAfterStep1 !== '1' || uiCheck.countAfterStep2 !== '0') {
       failures.push(`Popup UI / 2-step clear failed: ${JSON.stringify(uiCheck)}`);
     }
 
@@ -333,7 +333,7 @@ async function runLiveCrunchyrollE2E() {
       process.exit(3);
     }
     if (discoverState.isLoggedOut || discoverState.isProfilePicker) {
-      console.log('AUTH_REQUIRED: inicia sesión una vez con: node tests/e2e-live.mjs --login');
+      console.log('AUTH_REQUIRED: sign in once with: node tests/e2e-live.mjs --login');
       process.exit(2);
     }
 
@@ -341,7 +341,7 @@ async function runLiveCrunchyrollE2E() {
     if (discoverState.decoratedCards === 0) failures.push('No se detectaron tarjetas decoradas en /discover');
     if (discoverState.duplicatedBadges > 0) failures.push(`Hay ${discoverState.duplicatedBadges} tarjetas con badges duplicados`);
     if (!discoverState.filterBarVisible || discoverState.pillHeight > 40) {
-      failures.push(`Pastilla de filtros inválida: visible=${discoverState.filterBarVisible}, height=${discoverState.pillHeight}`);
+      failures.push(`Invalid filter pill: visible=${discoverState.filterBarVisible}, height=${discoverState.pillHeight}`);
     }
 
     const watchUrl = customWatchUrl || discoverState.firstWatchLink;
@@ -364,9 +364,9 @@ async function runLiveCrunchyrollE2E() {
       })()`);
       const watchShot = await session.saveShot('watch.png');
       console.log(JSON.stringify({ watchState, watchShot }, null, 2));
-      if (!watchState.hasNativeCcBtn) failures.push('No se encontró [data-testid="track-selection-button"] en /watch');
-      if (watchState.extraBtnInStack) failures.push('Aún existe un botón extra #crplus-launcher en la barra nativa');
-      if (watchState.injectedItems !== 3) failures.push(`Esperaba 3 ítems integrados en Subtitles/CC, encontré ${watchState.injectedItems}`);
+      if (!watchState.hasNativeCcBtn) failures.push('Missing [data-testid="track-selection-button"] on /watch');
+      if (watchState.extraBtnInStack) failures.push('Unexpected extra #crplus-launcher button in native bar');
+      if (watchState.injectedItems !== 3) failures.push(`Expected 3 injected items in Subtitles/CC, got ${watchState.injectedItems}`);
     }
 
     if (failures.length > 0) {

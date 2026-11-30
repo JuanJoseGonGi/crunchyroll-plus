@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,58 +15,58 @@
     </div>
   </header>
 
-  <nav class="tabs" role="tablist" aria-label="Secciones">
-    <button class="tab active" role="tab" aria-selected="true" aria-controls="tab-subs" id="btn-tab-subs" data-tab="subs">Subtítulos</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-filters" id="btn-tab-filters" data-tab="filters">Filtros</button>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab active" role="tab" aria-selected="true" aria-controls="tab-subs" id="btn-tab-subs" data-tab="subs" data-i18n="tabSubtitles">Subtitles</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-filters" id="btn-tab-filters" data-tab="filters" data-i18n="tabFilters">Filters</button>
     <button class="tab" role="tab" aria-selected="false" aria-controls="tab-dropped" id="btn-tab-dropped" data-tab="dropped">
-      Ocultos <span id="dropped-count" class="pill">0</span>
+      <span data-i18n="tabHidden">Hidden</span> <span id="dropped-count" class="pill">0</span>
     </button>
   </nav>
 
   <main class="content">
     <section id="tab-subs" class="panel active" role="tabpanel" aria-labelledby="btn-tab-subs">
       <label class="toggle-row">
-        <span class="label-title">Auto-sincronizar fansubs</span>
+        <span class="label-title" data-i18n="optAutoSync">Auto-sync fansubs</span>
         <input type="checkbox" id="autoSyncWithOfficial" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Recordar fansub por serie</span>
+        <span class="label-title" data-i18n="optRememberFansub">Remember fansub per series</span>
         <input type="checkbox" id="autoLoadPreferredFansub" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Traducir si falta español</span>
+        <span class="label-title" data-i18n="optAutoTranslate">Auto-translate missing subtitles</span>
         <input type="checkbox" id="autoTranslateWhenNoEs" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Ocultar subtítulos nativos</span>
+        <span class="label-title" data-i18n="optHideNativeSubs">Hide native subtitles</span>
         <input type="checkbox" id="hideNativeSubsWhenActive" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Subtítulos duales (ES + EN)</span>
+        <span class="label-title" data-i18n="optDualSubs">Dual subtitles</span>
         <input type="checkbox" id="dualSubtitles" />
       </label>
 
       <div class="field">
-        <label for="subdlApiKey">API Key SubDL (<a href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer">obtener</a>)</label>
-        <input type="password" id="subdlApiKey" placeholder="Opcional" />
+        <label for="subdlApiKey"><span data-i18n="optSubdlKey">SubDL API Key</span> (<a href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer" data-i18n="linkGetKey">get key</a>)</label>
+        <input type="password" id="subdlApiKey" placeholder="Optional" data-i18n-placeholder="placeholderOptional" />
       </div>
 
       <div class="field">
-        <label for="openSubtitlesApiKey">API Key OpenSubtitles (<a href="https://www.opensubtitles.com/consumers" target="_blank" rel="noopener noreferrer">obtener</a>)</label>
-        <input type="password" id="openSubtitlesApiKey" placeholder="Opcional" />
+        <label for="openSubtitlesApiKey"><span data-i18n="optOpenSubtitlesKey">OpenSubtitles API Key</span> (<a href="https://www.opensubtitles.com/consumers" target="_blank" rel="noopener noreferrer" data-i18n="linkGetKey">get key</a>)</label>
+        <input type="password" id="openSubtitlesApiKey" placeholder="Optional" data-i18n-placeholder="placeholderOptional" />
       </div>
 
       <div class="field">
-        <label for="communityApiUrl">Servidor comunitario</label>
-        <input type="url" id="communityApiUrl" placeholder="https://tu-worker.workers.dev" />
+        <label for="communityApiUrl" data-i18n="optCommunityUrl">Community server</label>
+        <input type="url" id="communityApiUrl" placeholder="https://your-worker.workers.dev" />
       </div>
 
       <div class="field">
-        <label for="translatorEngine">Traductor</label>
+        <label for="translatorEngine" data-i18n="optTranslator">Translator</label>
         <select id="translatorEngine">
           <option value="google">Google Translate</option>
           <option value="deepl">DeepL API</option>
@@ -74,59 +74,60 @@
       </div>
 
       <div class="field" id="deeplKeyGroup" hidden>
-        <label for="deeplApiKey">API Key DeepL</label>
+        <label for="deeplApiKey" data-i18n="optDeeplKey">DeepL API Key</label>
         <input type="password" id="deeplApiKey" placeholder="xxxxxxxx-xxxx-xxxx-xxxx:fx" />
       </div>
 
       <div class="field">
-        <label for="subtitleFontSize">Tamaño: <strong id="fontSizeVal" class="tabular">22px</strong></label>
+        <label for="subtitleFontSize"><span data-i18n="optFontSize">Font size</span>: <strong id="fontSizeVal" class="tabular">22px</strong></label>
         <input type="range" id="subtitleFontSize" min="14" max="36" step="1" />
       </div>
 
       <div class="field">
-        <label for="subtitleBgOpacity">Fondo: <strong id="bgOpacityVal" class="tabular">72%</strong></label>
+        <label for="subtitleBgOpacity"><span data-i18n="optBgOpacity">Background</span>: <strong id="bgOpacityVal" class="tabular">72%</strong></label>
         <input type="range" id="subtitleBgOpacity" min="0" max="1" step="0.05" />
       </div>
     </section>
 
     <section id="tab-filters" class="panel" role="tabpanel" aria-labelledby="btn-tab-filters">
       <label class="toggle-row">
-        <span class="label-title">Botón de filtros en catálogo</span>
+        <span class="label-title" data-i18n="optShowFilterBar">Catalog filter button</span>
         <input type="checkbox" id="showFilterBar" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Notas comunitarias (AniList)</span>
+        <span class="label-title" data-i18n="optShowRatings">Community ratings (AniList)</span>
         <input type="checkbox" id="showRatingBadges" />
       </label>
 
       <label class="toggle-row">
-        <span class="label-title">Ocultar descartados</span>
+        <span class="label-title" data-i18n="optHideDropped">Hide dismissed anime</span>
         <input type="checkbox" id="hideDroppedInCatalog" />
       </label>
 
       <div class="field">
-        <label for="defaultMinRating">Nota mínima inicial: <strong id="minRatingVal" class="tabular">0.0</strong> ★</label>
+        <label for="defaultMinRating"><span data-i18n="optDefaultMinRating">Default min rating</span>: <strong id="minRatingVal" class="tabular">0.0</strong> ★</label>
         <input type="range" id="defaultMinRating" min="0" max="9.5" step="0.5" />
       </div>
     </section>
 
     <section id="tab-dropped" class="panel" role="tabpanel" aria-labelledby="btn-tab-dropped">
       <label class="toggle-row">
-        <span class="label-title">Borrar también del historial</span>
+        <span class="label-title" data-i18n="optSyncDelete">Also delete from Crunchyroll history</span>
         <input type="checkbox" id="syncDeleteWithCrunchyroll" />
       </label>
 
       <div class="dropped-toolbar">
-        <input type="search" id="droppedSearch" placeholder="Filtrar lista..." aria-label="Filtrar animes ocultos" />
-        <button id="clearAllDropped" type="button" class="btn-danger-outline">Limpiar</button>
+        <input type="search" id="droppedSearch" placeholder="Filter list..." data-i18n-placeholder="placeholderFilterList" aria-label="Filter hidden anime" />
+        <button id="clearAllDropped" type="button" class="btn-danger-outline" data-i18n="btnClear">Clear</button>
       </div>
 
       <ul id="droppedList" class="dropped-list"></ul>
-      <p id="droppedEmpty" class="empty-state" hidden>Sin animes ocultos en este perfil.</p>
+      <p id="droppedEmpty" class="empty-state" hidden data-i18n="emptyHidden">No hidden anime in this profile.</p>
     </section>
   </main>
 
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

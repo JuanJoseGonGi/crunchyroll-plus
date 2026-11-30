@@ -1,25 +1,22 @@
-# Backlog — Crunchyroll+
+# Backlog
 
-## Próximos pasos priorizados
+1. **Fandub Audio Tracks (`Audio` menu integration)**
+   - Inject a `Fandub…` entry inside the native `Audio` menu (auto-disables when switching back to official audio).
+   - Synchronized `<audio>` playback (`play`, `pause`, `waiting`, `seeked`, `ratechange`, volume sync, drift correction >120ms) with local file upload / Drag & Drop (`.mp3`, `.m4a`, `.opus`, `.ogg`, `.wav`) and direct HTTPS URLs.
+   - Extend `community-worker` with `type: 'fansub' | 'fandub'` curation.
 
-### 1. Fandubs en español (columna `Audio` nativa)
-- Integrar `Fandub ES…` dentro del menú nativo `Audio` de Katamari (desactivándose automáticamente al volver a `Japanese`/`English`).
-- Reproductor `<audio>` independiente sincronizado con `play`, `pause`, `waiting`, `seeked`, `ratechange`, volumen de Crunchyroll y corrección suave de drift (`>120 ms`).
-- Soporte de carga local / Drag & Drop (`.mp3`, `.m4a`, `.opus`, `.ogg`, `.wav`) + URL directa.
-- Extender `community-worker` con `type: 'fansub' | 'fandub'` para curación comunitaria de enlaces públicos y `offsetSec`.
+2. **Cross-Database Anime ID Mapping**
+   - Map `anilist_id -> anidb_id / tmdb_id + episode_offset` via `Fribb/anime-lists` (7-day cache) for absolute episode numbering and split-cour seasons.
+   - Intercept `/content/v2/cms/series/*/seasons` for exact season metadata.
+   - Filter forced-only tracks on AnimeTosho and distinguish `es-419` vs `es-ES`.
 
-### 2. Mapeo de IDs y búsqueda de fansubs SoTA
-- Integrar mapeo `anilist_id → anidb_id / tmdb_id + episode_offset` usando `Fribb/anime-lists` (caché 7 días) para resolver numeración absoluta, OVAs y splits de temporada.
-- Interceptar `/content/v2/cms/series/*/seasons` en `src/injected-hook.js` para metadatos exactos de temporada sin depender del DOM.
-- En AnimeTosho, filtrar pistas `forced` (solo carteles) y distinguir `es-419` vs `es-ES`.
+3. **UI Isolation & Contextual Translation**
+   - Move custom panels into Shadow DOM to isolate from host stylesheet changes.
+   - Use AniList character glossaries and sliding context windows for higher-accuracy translation.
 
-### 3. Aislamiento de UI y traducción contextual
-- Migrar controles inyectados propios (`#crplus-menu`, `#crplus-filter-bar`) a Shadow DOM para inmunidad total frente a cambios CSS de Crunchyroll.
-- Traducción con ventana de contexto y glosario de personajes desde AniList (para evitar errores de género y nombres propios).
+4. **Community Curation Hardening**
+   - Prefix-hashed episode lookups (4-hex SHA-256) for k-anonymity and edge caching.
+   - `videoDuration` validation to invalidate mismatched stream offsets.
 
-### 4. Evolución de curación comunitaria (SponsorBlock-style)
-- Consultas por prefijo SHA-256 de 4 hex (k-anonimato + caché CDN/ETag).
-- Validación por `videoDuration` (invalidar offsets si el stream difiere `>2s`) y `userID` anónimo local para reputación.
-
-### 5. Distribución multi-navegador
-- Generador de `manifest.json` para Firefox (MV2) + Chrome (MV3) y empaquetado automatizado en GitHub Actions.
+5. **Cross-Browser Packaging**
+   - Automated Firefox (MV2) + Chrome (MV3) manifest build and release workflow.

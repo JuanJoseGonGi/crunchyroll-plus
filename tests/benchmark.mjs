@@ -111,7 +111,7 @@ async function benchCatalog800() {
         }
       }
     };
-  </script></head><body><div class="grid">${cardsHtml}</div><script src="/src/content-catalog.js"></script></body></html>`;
+  </script></head><body><div class="grid">${cardsHtml}</div><script src="/src/i18n.js"></script><script src="/src/content-catalog.js"></script></body></html>`;
 
   const server = http.createServer((req, res) => {
     if (req.url === '/') {

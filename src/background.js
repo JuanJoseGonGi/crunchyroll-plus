@@ -274,7 +274,7 @@ async function handleAddDropped(item) {
     key,
     id: item.id || null,
     episodeId: item.episodeId || null,
-    title: item.title || 'Anime sin título',
+    title: item.title || 'Untitled anime',
     url: item.url || '',
     addedAt: Date.now()
   };
@@ -308,10 +308,10 @@ function assertHttpsUrl(rawUrl) {
   try {
     parsed = new URL(String(rawUrl || ''));
   } catch {
-    throw new Error('URL inválida');
+    throw new Error('Invalid URL');
   }
   if (parsed.protocol !== 'https:') {
-    throw new Error('Solo se permiten URLs HTTPS');
+    throw new Error('HTTPS URLs only');
   }
   return parsed.href;
 }
@@ -378,7 +378,7 @@ async function handleSearchFansubs(query, season, episode) {
           combined.push({ ...item, isAi: isAiGeneratedSub(item) });
         }
       } else {
-        errors.push(res.reason?.message || 'Error de proveedor');
+        errors.push(res.reason?.message || 'Provider error');
       }
     }
 
@@ -480,7 +480,7 @@ async function searchSubDL(apiKey, query, season, episode) {
   return raw.slice(0, 15).map((s) => ({
     provider: 'subdl',
     id: `subdl:${s.url}`,
-    name: s.release_name || s.name || 'Subtítulo ES',
+    name: s.release_name || s.name || 'Subtitle',
     author: s.author || '',
     season: s.season || null,
     episode: s.episode || null,
@@ -517,7 +517,7 @@ async function searchOpenSubtitles(apiKey, query, season, episode) {
       provider: 'opensubtitles',
       id: `os:${file.file_id}`,
       fileId: file.file_id,
-      name: file.file_name || attrs.release || 'Subtítulo ES',
+      name: file.file_name || attrs.release || 'Subtitle',
       author: attrs.uploader?.name || '',
       season: attrs.feature_details?.season_number || null,
       episode: attrs.feature_details?.episode_number || null,
@@ -530,7 +530,7 @@ async function searchOpenSubtitles(apiKey, query, season, episode) {
 }
 
 async function handleDownloadFansub(item) {
-  if (!item) throw new Error('Elemento inválido');
+  if (!item) throw new Error('Invalid item');
   const cacheKey = item.id || item.url || `os:${item.fileId}`;
   const cached = lruGet(cacheKey);
   if (cached) return { ok: true, ...cached, fromCache: true };
@@ -540,7 +540,7 @@ async function handleDownloadFansub(item) {
   if (item.provider === 'opensubtitles' && item.fileId) {
     const { settings } = await handleGetSettings();
     const osKey = (settings.openSubtitlesApiKey || '').trim();
-    if (!osKey) throw new Error('Falta clave de OpenSubtitles');
+    if (!osKey) throw new Error('Missing OpenSubtitles API key');
 
     const dlResp = await fetch('https://api.opensubtitles.com/api/v1/download', {
       method: 'POST',
@@ -552,7 +552,7 @@ async function handleDownloadFansub(item) {
       },
       body: JSON.stringify({ file_id: item.fileId })
     });
-    if (!dlResp.ok) throw new Error(`OpenSubtitles descarga HTTP ${dlResp.status}`);
+    if (!dlResp.ok) throw new Error(`OpenSubtitles download HTTP ${dlResp.status}`);
     const dlData = await dlResp.json();
     downloadUrl = dlData.link;
   }
@@ -560,13 +560,13 @@ async function handleDownloadFansub(item) {
   const safeDownloadUrl = assertHttpsUrl(downloadUrl);
 
   const resp = await fetch(safeDownloadUrl);
-  if (!resp.ok) throw new Error(`Descarga fallida (HTTP ${resp.status})`);
+  if (!resp.ok) throw new Error(`Download failed (HTTP ${resp.status})`);
   const buf = new Uint8Array(await resp.arrayBuffer());
 
   let result;
   if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
     const extracted = await extractSubtitleFromZip(buf);
-    if (!extracted) throw new Error('El ZIP no contenía un subtítulo .ass, .srt o .vtt');
+    if (!extracted) throw new Error('ZIP contained no .ass, .srt, or .vtt file');
     result = extracted;
   } else {
     const text = new TextDecoder('utf-8').decode(buf);
@@ -637,7 +637,7 @@ async function extractSubtitleFromZip(bytes) {
     const outBuf = await new Response(ds.readable).arrayBuffer();
     rawBytes = new Uint8Array(outBuf);
   } else {
-    throw new Error(`Compresión ZIP no soportada (${target.method})`);
+    throw new Error(`Unsupported ZIP compression (${target.method})`);
   }
 
   const text = new TextDecoder('utf-8').decode(rawBytes);
@@ -681,7 +681,7 @@ async function handleTranslateBatch(texts, sourceLang, targetLang) {
     try {
       translated = await translateWithDeepL(toTranslate, targetLang, settings.deeplApiKey.trim());
     } catch (err) {
-      console.warn('[Crunchyroll+] DeepL falló, usando Google Translate como respaldo:', err);
+      console.warn('[Crunchyroll+] DeepL failed, falling back to Google Translate:', err);
       translated = await translateWithGoogle(toTranslate, sourceLang, targetLang);
     }
   } else {

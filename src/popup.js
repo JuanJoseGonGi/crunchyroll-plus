@@ -1,4 +1,5 @@
-// Crunchyroll+ Popup Logic
+// Popup controller
+const { t, applyDom } = window.CRPlusI18n;
 
 const tabs = document.querySelectorAll('.tab');
 const panels = document.querySelectorAll('.panel');
@@ -8,12 +9,11 @@ let currentSettings = {};
 let droppedAnime = {};
 let confirmClearTimer = null;
 
-// Accessible tab switching
 tabs.forEach((tab) => {
   tab.addEventListener('click', () => {
-    tabs.forEach((t) => {
-      t.classList.remove('active');
-      t.setAttribute('aria-selected', 'false');
+    tabs.forEach((el) => {
+      el.classList.remove('active');
+      el.setAttribute('aria-selected', 'false');
     });
     panels.forEach((p) => p.classList.remove('active'));
     tab.classList.add('active');
@@ -23,6 +23,7 @@ tabs.forEach((tab) => {
 });
 
 async function init() {
+  applyDom();
   const [settingsResp, droppedResp] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }),
     chrome.runtime.sendMessage({ type: 'GET_DROPPED_ANIME' })
@@ -121,16 +122,15 @@ async function savePartial(partial) {
   currentSettings = { ...currentSettings, ...partial };
   const resp = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: partial });
   if (resp?.ok) {
-    saveStatusEl.textContent = 'Guardado';
+    saveStatusEl.textContent = t('statusSaved');
     setTimeout(() => {
       saveStatusEl.textContent = '';
     }, 1200);
   } else {
-    saveStatusEl.textContent = 'Error';
+    saveStatusEl.textContent = t('statusError');
   }
 }
 
-// --- Dropped Anime List ---
 const droppedListEl = document.getElementById('droppedList');
 const droppedEmptyEl = document.getElementById('droppedEmpty');
 const droppedCountEl = document.getElementById('dropped-count');
@@ -139,28 +139,27 @@ const clearAllBtn = document.getElementById('clearAllDropped');
 
 droppedSearchEl.addEventListener('input', renderDroppedList);
 
-// Two-step confirmation for destructive Clear All action
 clearAllBtn.addEventListener('click', async () => {
   if (Object.keys(droppedAnime).length === 0) return;
 
   if (!clearAllBtn.classList.contains('confirming')) {
     clearAllBtn.classList.add('confirming');
-    clearAllBtn.textContent = '¿Confirmar?';
+    clearAllBtn.textContent = t('btnConfirm');
     clearTimeout(confirmClearTimer);
     confirmClearTimer = setTimeout(() => {
       clearAllBtn.classList.remove('confirming');
-      clearAllBtn.textContent = 'Limpiar';
+      clearAllBtn.textContent = t('btnClear');
     }, 3500);
     return;
   }
 
   clearTimeout(confirmClearTimer);
   clearAllBtn.classList.remove('confirming');
-  clearAllBtn.textContent = 'Limpiar';
+  clearAllBtn.textContent = t('btnClear');
   await chrome.runtime.sendMessage({ type: 'CLEAR_DROPPED_ANIME' });
   droppedAnime = {};
   renderDroppedList();
-  saveStatusEl.textContent = 'Lista de ocultos vaciada para este perfil';
+  saveStatusEl.textContent = t('statusCleared');
 });
 
 function renderDroppedList() {
@@ -182,7 +181,7 @@ function renderDroppedList() {
     li.className = 'dropped-item';
     li.innerHTML = `
       <span class="dropped-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>
-      <button class="btn-restore" type="button">Restaurar</button>
+      <button class="btn-restore" type="button">${escapeHtml(t('btnRestore'))}</button>
     `;
     li.querySelector('.btn-restore').addEventListener('click', async () => {
       const resp = await chrome.runtime.sendMessage({

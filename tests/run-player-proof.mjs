@@ -117,6 +117,7 @@ const PLAYER_HTML = `<!DOCTYPE html>
   <script src="/src/sub-sync.js"></script>
   <script src="/vendor/libass/subtitles-octopus.js"></script>
   <script src="/src/libass-renderer.js"></script>
+  <script src="/src/i18n.js"></script>
   <script src="/src/content-player.js"></script>
 </body>
 </html>`;
@@ -393,7 +394,7 @@ try {
   if (res.injectedItems !== 3) failures.push(`Expected 3 Crunchyroll+ items inside native Subtitles/CC menu, got ${res.injectedItems}`);
   if (res.playPauseToggles !== 0) failures.push(`Expected 0 play/pause toggles, got ${res.playPauseToggles}`);
   if (!res.menuOpened || !res.fansubSectionVisible || !res.menuClosedByEsc) failures.push('Expected Fansub ES… item to open fansub panel and Escape to close it');
-  if (res.submitOverflowsMenu) failures.push('Expected Buscar button to fit inside #crplus-menu without overflowing');
+  if (res.submitOverflowsMenu) failures.push('Expected Search button to fit inside #crplus-menu without overflowing');
   if (res.prefilledTitle !== 'The Devil is a Part-Timer!' || res.prefilledSeason !== '1' || res.prefilledEp !== '1') {
     failures.push(`Expected JSON-LD prefill ("The Devil is a Part-Timer!", T1 E1), got "${res.prefilledTitle}" T${res.prefilledSeason} E${res.prefilledEp}`);
   }

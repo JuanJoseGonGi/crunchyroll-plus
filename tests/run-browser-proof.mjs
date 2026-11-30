@@ -177,6 +177,7 @@ const TEST_HTML = `<!DOCTYPE html>
     </div>
   </main>
 
+  <script src="/src/i18n.js"></script>
   <script src="/src/content-catalog.js"></script>
 </body>
 </html>`;
@@ -402,16 +403,16 @@ try {
   if (result.gapReport.slot2Width !== 0 || result.gapReport.gapBetween1And3 > 20) {
     failures.push(`Expected collapsed slot-2 (width 0) and gap ~16px, got width=${result.gapReport.slot2Width}, gap=${result.gapReport.gapBetween1And3}px`);
   }
-  if (result.pillReport.initialHeight > 40 || result.pillReport.initialText !== 'Filtros' || !result.pillReport.initialPanelHidden) {
-    failures.push(`Expected compact default pill (<=40px, "Filtros", collapsed), got ${JSON.stringify(result.pillReport)}`);
+  if (result.pillReport.initialHeight > 40 || result.pillReport.initialText !== 'Filters' || !result.pillReport.initialPanelHidden) {
+    failures.push(`Expected compact default pill (<=40px, "Filters", collapsed), got ${JSON.stringify(result.pillReport)}`);
   }
   if (result.pillReport.openedPanelHidden || !result.pillReport.closedByEsc || !result.pillReport.focusReturnedToPill) {
     failures.push(`Expected pill click open + Escape close with focus return, got ${JSON.stringify(result.pillReport)}`);
   }
-  if (result.pillReport.activeSummary !== 'Filtros · ★ 7.5+ · Sub ES' || result.pillReport.activeHeight > 40) {
-    failures.push(`Expected 1-line active summary "Filtros · ★ 7.5+ · Sub ES", got "${result.pillReport.activeSummary}" (h=${result.pillReport.activeHeight})`);
+  if (result.pillReport.activeSummary !== 'Filters · ★ 7.5+ · Sub ES' || result.pillReport.activeHeight > 40) {
+    failures.push(`Expected 1-line active summary "Filters · ★ 7.5+ · Sub ES", got "${result.pillReport.activeSummary}" (h=${result.pillReport.activeHeight})`);
   }
-  if (result.pillReport.afterResetSummary !== 'Filtros' || result.pillReport.afterResetRating !== '0' || result.pillReport.afterResetEs) {
+  if (result.pillReport.afterResetSummary !== 'Filters' || result.pillReport.afterResetRating !== '0' || result.pillReport.afterResetEs) {
     failures.push(`Expected Reset to clear filters, got ${JSON.stringify(result.pillReport)}`);
   }
   if (result.pickerReport.filterBarDisplayOnPicker !== 'none') {

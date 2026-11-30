@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Crunchyroll+ (Fansubs Auto-Sync, Subtítulos ES, Filtros y Limpieza)",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
   "version": "1.2.0",
-  "description": "Descarga y auto-sincroniza fansubs (SubDL/OpenSubtitles), traduce subtítulos al español al vuelo, filtra por valoración y limpia el historial.",
+  "description": "__MSG_extDescription__",
   "permissions": [
     "storage"
   ],
@@ -36,6 +37,18 @@
     "service_worker": "src/background.js",
     "type": "module"
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/libass/subtitles-octopus.js",
+        "vendor/libass/subtitles-octopus-worker.js",
+        "vendor/libass/subtitles-octopus-worker.wasm",
+        "vendor/libass/default.woff2",
+        "vendor/libass/COPYRIGHT"
+      ],
+      "matches": ["https://*.crunchyroll.com/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": ["https://*.crunchyroll.com/*"],
@@ -46,7 +59,7 @@
     },
     {
       "matches": ["https://www.crunchyroll.com/*"],
-      "js": ["src/content-catalog.js"],
+      "js": ["src/i18n.js", "src/content-catalog.js"],
       "css": ["src/styles/catalog.css"],
       "run_at": "document_idle",
       "all_frames": false
@@ -54,25 +67,15 @@
     {
       "matches": ["https://*.crunchyroll.com/*"],
       "js": [
-        "src/sub-sync.js",
+        "src/i18n.js",
         "vendor/libass/subtitles-octopus.js",
         "src/libass-renderer.js",
+        "src/sub-sync.js",
         "src/content-player.js"
       ],
       "css": ["src/styles/player.css"],
       "run_at": "document_idle",
       "all_frames": true
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "vendor/libass/subtitles-octopus.js",
-        "vendor/libass/subtitles-octopus-worker.js",
-        "vendor/libass/subtitles-octopus-worker.wasm",
-        "vendor/libass/default.woff2"
-      ],
-      "matches": ["https://*.crunchyroll.com/*"]
     }
   ]
 }
