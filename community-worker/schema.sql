@@ -1,26 +1,32 @@
 -- Crunchyroll+ Community Curation Schema (Cloudflare D1 / SQLite)
--- SponsorBlock-style metadata curation: stores only lightweight subtitle metadata, never subtitle files.
+-- SponsorBlock-style metadata curation: stores only lightweight metadata, never media files.
 
 CREATE TABLE IF NOT EXISTS episode_submissions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   episode_id TEXT NOT NULL,
+  episode_hash_prefix TEXT NOT NULL DEFAULT '',
+  track_type TEXT NOT NULL DEFAULT 'fansub' CHECK (track_type IN ('fansub', 'fandub')),
   provider TEXT NOT NULL,
   file_id TEXT,
   download_url TEXT NOT NULL,
-  name TEXT NOT NULL DEFAULT 'Fansub comunitario',
+  name TEXT NOT NULL DEFAULT 'Community fansub',
   author TEXT NOT NULL DEFAULT '',
+  video_duration REAL,
   upvotes INTEGER NOT NULL DEFAULT 0,
   downvotes INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  UNIQUE(episode_id, provider, download_url)
+  UNIQUE(episode_id, track_type, provider, download_url)
 );
 
 CREATE INDEX IF NOT EXISTS idx_episode_submissions_episode_id
   ON episode_submissions (episode_id);
 
+CREATE INDEX IF NOT EXISTS idx_episode_submissions_hash_prefix
+  ON episode_submissions (episode_hash_prefix);
+
 CREATE INDEX IF NOT EXISTS idx_episode_submissions_episode_score
-  ON episode_submissions (episode_id, upvotes DESC, downvotes ASC, updated_at DESC);
+  ON episode_submissions (episode_id, track_type, upvotes DESC, downvotes ASC, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS votes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

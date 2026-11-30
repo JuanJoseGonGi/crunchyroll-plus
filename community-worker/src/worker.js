@@ -9,7 +9,11 @@ const CORS_HEADERS = {
 };
 
 const MAX_OFFSET_SEC = 600;
+const MAX_VIDEO_DURATION_SEC = 86400;
+const DURATION_MISMATCH_TOLERANCE_SEC = 2.0;
 const EPISODE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const PREFIX_HEX4_RE = /^[0-9a-f]{4}$/;
+const VALID_TRACK_TYPES = new Set(['fansub', 'fandub']);
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -73,6 +77,14 @@ function roundMs(value) {
   return Math.round(value * 1000) / 1000;
 }
 
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 async function computeVoterHash(request, env) {
   const explicitVoter = request.headers.get('X-Voter-Id')?.trim();
   const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
@@ -80,11 +92,7 @@ async function computeVoterHash(request, env) {
   const identity = explicitVoter || cfIp || forwardedIp || 'anonymous';
   const salt = env?.VOTER_SALT || 'crunchyroll-plus-community-v1';
 
-  const bytes = new TextEncoder().encode(`${salt}:${identity}`);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return sha256Hex(`${salt}:${identity}`);
 }
 
 function validateVotePayload(payload) {
@@ -95,6 +103,14 @@ function validateVotePayload(payload) {
   const episodeId = typeof payload.episodeId === 'string' ? payload.episodeId.trim() : '';
   if (!EPISODE_ID_RE.test(episodeId)) {
     return { ok: false, details: 'Invalid or missing episodeId' };
+  }
+
+  let trackType = 'fansub';
+  if (payload.trackType !== undefined && payload.trackType !== null) {
+    if (typeof payload.trackType !== 'string' || !VALID_TRACK_TYPES.has(payload.trackType)) {
+      return { ok: false, details: 'trackType must be fansub or fandub' };
+    }
+    trackType = payload.trackType;
   }
 
   const provider = typeof payload.provider === 'string' ? payload.provider.trim() : '';
@@ -136,6 +152,22 @@ function validateVotePayload(payload) {
     offsetSec = roundMs(payload.offsetSec);
   }
 
+  let videoDuration = null;
+  if (payload.videoDuration !== undefined && payload.videoDuration !== null) {
+    if (
+      typeof payload.videoDuration !== 'number' ||
+      !Number.isFinite(payload.videoDuration) ||
+      payload.videoDuration <= 0 ||
+      payload.videoDuration > MAX_VIDEO_DURATION_SEC
+    ) {
+      return {
+        ok: false,
+        details: `videoDuration must be a finite number between 0 and ${MAX_VIDEO_DURATION_SEC}`
+      };
+    }
+    videoDuration = roundMs(payload.videoDuration);
+  }
+
   let fileId = null;
   if (payload.fileId !== undefined && payload.fileId !== null && payload.fileId !== '') {
     if (typeof payload.fileId !== 'string' && typeof payload.fileId !== 'number') {
@@ -156,43 +188,21 @@ function validateVotePayload(payload) {
     ok: true,
     value: {
       episodeId,
+      trackType,
       provider,
       fileId,
       downloadUrl,
       name,
       author,
       offsetSec,
+      videoDuration,
       vote: payload.vote
     }
   };
 }
 
-async function handleGetEpisode(episodeIdRaw, env) {
-  let episodeId;
-  try {
-    episodeId = decodeURIComponent(episodeIdRaw || '').trim();
-  } catch {
-    return jsonResponse({ error: 'invalid_input', details: 'Malformed episodeId' }, 400);
-  }
-
-  if (!EPISODE_ID_RE.test(episodeId)) {
-    return jsonResponse({ error: 'invalid_input', details: 'Invalid episodeId' }, 400);
-  }
-
-  const { results } = await env.DB.prepare(
-    `SELECT id, episode_id, provider, file_id, download_url, name, author,
-            upvotes, downvotes, updated_at
-     FROM episode_submissions
-     WHERE episode_id = ? AND (upvotes - downvotes) > 0`
-  )
-    .bind(episodeId)
-    .all();
-
-  if (!results || results.length === 0) {
-    return jsonResponse({ error: 'not_found' }, 404);
-  }
-
-  const ranked = results
+function rankSubmissions(rows) {
+  return (rows || [])
     .map((row) => {
       const upvotes = Number(row.upvotes || 0);
       const downvotes = Number(row.downvotes || 0);
@@ -205,8 +215,85 @@ async function handleGetEpisode(episodeIdRaw, env) {
       if (b.netVotes !== a.netVotes) return b.netVotes - a.netVotes;
       return Number(b.updated_at || 0) - Number(a.updated_at || 0);
     });
+}
 
-  const winner = ranked[0];
+function parseTrackTypeParam(url) {
+  const raw = url.searchParams.get('trackType');
+  if (raw === null || raw === '') return { ok: true, value: null };
+  if (!VALID_TRACK_TYPES.has(raw)) {
+    return { ok: false, details: 'trackType must be fansub or fandub' };
+  }
+  return { ok: true, value: raw };
+}
+
+function parseVideoDurationParam(url) {
+  const raw = url.searchParams.get('videoDuration');
+  if (raw === null || raw === '') return { ok: true, value: null };
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > MAX_VIDEO_DURATION_SEC) {
+    return {
+      ok: false,
+      details: `videoDuration must be a finite number between 0 and ${MAX_VIDEO_DURATION_SEC}`
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
+async function handleGetEpisode(episodeIdRaw, url, env) {
+  let episodeId;
+  try {
+    episodeId = decodeURIComponent(episodeIdRaw || '').trim();
+  } catch {
+    return jsonResponse({ error: 'invalid_input', details: 'Malformed episodeId' }, 400);
+  }
+
+  if (!EPISODE_ID_RE.test(episodeId)) {
+    return jsonResponse({ error: 'invalid_input', details: 'Invalid episodeId' }, 400);
+  }
+
+  const trackTypeParam = parseTrackTypeParam(url);
+  if (!trackTypeParam.ok) {
+    return jsonResponse({ error: 'invalid_input', details: trackTypeParam.details }, 400);
+  }
+
+  const durationParam = parseVideoDurationParam(url);
+  if (!durationParam.ok) {
+    return jsonResponse({ error: 'invalid_input', details: durationParam.details }, 400);
+  }
+
+  const queryDuration = durationParam.value;
+  const sql = trackTypeParam.value
+    ? `SELECT id, episode_id, track_type, provider, file_id, download_url, name, author,
+              video_duration, upvotes, downvotes, updated_at
+       FROM episode_submissions
+       WHERE episode_id = ? AND track_type = ? AND (upvotes - downvotes) > 0`
+    : `SELECT id, episode_id, track_type, provider, file_id, download_url, name, author,
+              video_duration, upvotes, downvotes, updated_at
+       FROM episode_submissions
+       WHERE episode_id = ? AND (upvotes - downvotes) > 0`;
+
+  const stmt = trackTypeParam.value
+    ? env.DB.prepare(sql).bind(episodeId, trackTypeParam.value)
+    : env.DB.prepare(sql).bind(episodeId);
+
+  const { results } = await stmt.all();
+
+  if (!results || results.length === 0) {
+    return jsonResponse({ error: 'not_found' }, 404);
+  }
+
+  const ranked = rankSubmissions(results).map((row) => {
+    const storedDuration = row.video_duration != null ? Number(row.video_duration) : null;
+    const isMismatch =
+      queryDuration !== null &&
+      storedDuration !== null &&
+      Math.abs(storedDuration - queryDuration) > DURATION_MISMATCH_TOLERANCE_SEC;
+    return { ...row, storedDuration, isMismatch };
+  });
+
+  // Prefer entries without a duration mismatch when at least one matches
+  const nonMismatched = ranked.filter((row) => !row.isMismatch);
+  const winner = nonMismatched.length > 0 ? nonMismatched[0] : ranked[0];
 
   const voteRows = await env.DB.prepare(
     `SELECT offset_sec, weight
@@ -220,16 +307,89 @@ async function handleGetEpisode(episodeIdRaw, env) {
 
   return jsonResponse({
     episodeId: winner.episode_id,
+    trackType: winner.track_type || 'fansub',
     provider: winner.provider,
     name: winner.name || 'Community fansub',
     author: winner.author || '',
     downloadUrl: winner.download_url,
     fileId: winner.file_id || null,
     offsetSec,
+    videoDuration: winner.storedDuration,
+    durationMismatch: Boolean(winner.isMismatch),
     votes: winner.netVotes,
     upvotes: winner.upvotes,
     downvotes: winner.downvotes,
     confidence: Number(winner.confidence.toFixed(4))
+  });
+}
+
+async function handleGetEpisodesByPrefix(hex4Raw, url, env) {
+  if (!PREFIX_HEX4_RE.test(hex4Raw || '')) {
+    return jsonResponse(
+      { error: 'invalid_input', details: 'prefix must be 4 lowercase hex characters' },
+      400
+    );
+  }
+
+  const trackTypeParam = parseTrackTypeParam(url);
+  if (!trackTypeParam.ok) {
+    return jsonResponse({ error: 'invalid_input', details: trackTypeParam.details }, 400);
+  }
+
+  const sql = trackTypeParam.value
+    ? `SELECT id, episode_id, track_type, provider, file_id, download_url, name, author,
+              video_duration, upvotes, downvotes, updated_at
+       FROM episode_submissions
+       WHERE episode_hash_prefix = ? AND track_type = ? AND (upvotes - downvotes) > 0`
+    : `SELECT id, episode_id, track_type, provider, file_id, download_url, name, author,
+              video_duration, upvotes, downvotes, updated_at
+       FROM episode_submissions
+       WHERE episode_hash_prefix = ? AND (upvotes - downvotes) > 0`;
+
+  const stmt = trackTypeParam.value
+    ? env.DB.prepare(sql).bind(hex4Raw, trackTypeParam.value)
+    : env.DB.prepare(sql).bind(hex4Raw);
+
+  const { results } = await stmt.all();
+
+  // Group by (episode_id, track_type) and pick highest-confidence submission per group
+  const groups = new Map();
+  for (const row of results || []) {
+    const key = `${row.episode_id}:${row.track_type || 'fansub'}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+
+  const episodes = [];
+  for (const rows of groups.values()) {
+    const winner = rankSubmissions(rows)[0];
+    const voteRows = await env.DB.prepare(
+      `SELECT offset_sec, weight
+       FROM votes
+       WHERE submission_id = ? AND vote = 1`
+    )
+      .bind(winner.id)
+      .all();
+
+    episodes.push({
+      episodeId: winner.episode_id,
+      trackType: winner.track_type || 'fansub',
+      provider: winner.provider,
+      name: winner.name || 'Community fansub',
+      author: winner.author || '',
+      downloadUrl: winner.download_url,
+      fileId: winner.file_id || null,
+      offsetSec: weightedMedian(voteRows.results),
+      videoDuration: winner.video_duration != null ? Number(winner.video_duration) : null,
+      votes: winner.netVotes,
+      upvotes: winner.upvotes,
+      downvotes: winner.downvotes,
+      confidence: Number(winner.confidence.toFixed(4))
+    });
+  }
+
+  return jsonResponse({ prefix: hex4Raw, episodes }, 200, {
+    'Cache-Control': 'public, max-age=120'
   });
 }
 
@@ -472,10 +632,21 @@ async function handlePostVote(request, env) {
     return jsonResponse({ error: 'invalid_input', details: validated.details }, 400);
   }
 
-  const { episodeId, provider, fileId, downloadUrl, name, author, offsetSec, vote } =
-    validated.value;
+  const {
+    episodeId,
+    trackType,
+    provider,
+    fileId,
+    downloadUrl,
+    name,
+    author,
+    offsetSec,
+    videoDuration,
+    vote
+  } = validated.value;
   const now = Date.now();
   const voterHash = await computeVoterHash(request, env);
+  const episodeHashPrefix = (await sha256Hex(episodeId)).slice(0, 4);
 
   const rateLimit = Number(env?.RATE_LIMIT_PER_MINUTE ?? 20);
   if (Number.isFinite(rateLimit) && rateLimit > 0) {
@@ -498,22 +669,37 @@ async function handlePostVote(request, env) {
 
   await env.DB.prepare(
     `INSERT INTO episode_submissions (
-       episode_id, provider, file_id, download_url, name, author, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(episode_id, provider, download_url) DO UPDATE SET
+       episode_id, episode_hash_prefix, track_type, provider, file_id, download_url,
+       name, author, video_duration, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(episode_id, track_type, provider, download_url) DO UPDATE SET
+       episode_hash_prefix = excluded.episode_hash_prefix,
        file_id = COALESCE(excluded.file_id, episode_submissions.file_id),
        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE episode_submissions.name END,
        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE episode_submissions.author END,
+       video_duration = COALESCE(excluded.video_duration, episode_submissions.video_duration),
        updated_at = excluded.updated_at`
   )
-    .bind(episodeId, provider, fileId, downloadUrl, name, author, now, now)
+    .bind(
+      episodeId,
+      episodeHashPrefix,
+      trackType,
+      provider,
+      fileId,
+      downloadUrl,
+      name,
+      author,
+      videoDuration,
+      now,
+      now
+    )
     .run();
 
   const submission = await env.DB.prepare(
     `SELECT id FROM episode_submissions
-     WHERE episode_id = ? AND provider = ? AND download_url = ?`
+     WHERE episode_id = ? AND track_type = ? AND provider = ? AND download_url = ?`
   )
-    .bind(episodeId, provider, downloadUrl)
+    .bind(episodeId, trackType, provider, downloadUrl)
     .first();
 
   if (!submission?.id) {
@@ -583,12 +769,20 @@ export default {
         return jsonResponse({ error: 'service_unavailable', details: 'D1 database not bound' }, 503);
       }
 
+      const prefixMatch = pathname.match(/^\/v1\/episodes\/prefix\/([^/]+)$/);
+      if (prefixMatch) {
+        if (request.method !== 'GET') {
+          return jsonResponse({ error: 'method_not_allowed' }, 405);
+        }
+        return await handleGetEpisodesByPrefix(prefixMatch[1], url, env);
+      }
+
       const episodeMatch = pathname.match(/^\/v1\/episodes\/([^/]+)$/);
       if (episodeMatch) {
         if (request.method !== 'GET') {
           return jsonResponse({ error: 'method_not_allowed' }, 405);
         }
-        return await handleGetEpisode(episodeMatch[1], env);
+        return await handleGetEpisode(episodeMatch[1], url, env);
       }
 
       if (pathname === '/v1/search') {

@@ -169,6 +169,9 @@ html.crplus-hide-native-subs video::cue {
   color: #9ca3af !important;
   font-size: 11px !important;
   line-height: 14px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .crplus-native-item.is-loading {

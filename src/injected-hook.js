@@ -130,7 +130,19 @@
       }
     }
 
-    // 3. Catalog / Browse / Search / History metadata
+    // 3. Series seasons metadata (/content/v2/cms/series/*/seasons)
+    const seasonsMatch = String(url || '').match(/\/content\/v2\/cms\/series\/([^/?#]+)\/seasons(?:[/?#]|$)/i);
+    if (seasonsMatch) {
+      const seasons = extractSeasonsMeta(seasonsMatch[1], data);
+      if (seasons.length > 0) {
+        postToContent('SEASONS_META', {
+          seriesId: seasonsMatch[1],
+          seasons
+        });
+      }
+    }
+
+    // 4. Catalog / Browse / Search / History metadata
     if (
       url.includes('/content/v2/discover/') ||
       url.includes('/content/v2/cms/') ||
@@ -141,6 +153,42 @@
         postToContent('CATALOG_META', { items });
       }
     }
+  }
+
+  function extractSeasonsMeta(seriesId, data) {
+    const rawSeasons = Array.isArray(data.data)
+      ? data.data
+      : Array.isArray(data.items)
+        ? data.items
+        : [];
+    const out = [];
+    for (const s of rawSeasons) {
+      if (!s || typeof s !== 'object') continue;
+      const seasonNumber =
+        s.season_number != null && s.season_number !== '' && Number.isFinite(Number(s.season_number))
+          ? Number(s.season_number)
+          : null;
+      const seasonSequenceNumber =
+        s.season_sequence_number != null &&
+        s.season_sequence_number !== '' &&
+        Number.isFinite(Number(s.season_sequence_number))
+          ? Number(s.season_sequence_number)
+          : null;
+      const id = s.id || null;
+      if (!id && seasonNumber == null) continue;
+
+      out.push({
+        id,
+        seriesId: s.series_id || seriesId || null,
+        seasonNumber,
+        seasonSequenceNumber,
+        title: s.title || null,
+        slugTitle: s.slug_title || null,
+        numberOfEpisodes: typeof s.number_of_episodes === 'number' ? s.number_of_episodes : null,
+        audioLocale: s.audio_locale || null
+      });
+    }
+    return out;
   }
 
   function extractCatalogItems(data) {

@@ -3,6 +3,7 @@
 // episode detection relay, series preferences, community curation, translation & AniList ratings.
 
 import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from './community-client.js';
+import { resolveIdsFromAniList } from './anime-id-map.js';
 
 const DEFAULT_SETTINGS = {
   // Subtitles & Fansubs
@@ -419,9 +420,12 @@ async function resolveImdbId(query) {
   }
 }
 
-async function searchOpenSubtitlesKeyless(query, season, episode, langProfile) {
+async function searchOpenSubtitlesKeyless(query, season, episode, langProfile, exactImdbId = null) {
   if (!episode) return [];
-  const imdbId = await resolveImdbId(query);
+  const imdbId =
+    exactImdbId && /^tt\d+$/i.test(String(exactImdbId))
+      ? String(exactImdbId)
+      : await resolveImdbId(query);
   if (!imdbId) return [];
   const s = Number(season || 1);
   const e = Number(episode);
@@ -470,8 +474,12 @@ async function handleSearchFansubs(query, season, episode) {
   if (osKey) providers.push('OpenSubtitles API');
 
   let romajiTitle = null;
+  let resolvedIds = null;
   try {
     const meta = await handleGetAnimeRating(query);
+    if (meta?.rating?.id) {
+      resolvedIds = await resolveIdsFromAniList(meta.rating.id);
+    }
     if (meta?.rating?.romaji && normalizeTitle(meta.rating.romaji) !== normalizeTitle(query)) {
       romajiTitle = meta.rating.romaji;
     }
@@ -481,14 +489,17 @@ async function handleSearchFansubs(query, season, episode) {
 
   const queriesToTry = [query];
   if (romajiTitle) queriesToTry.push(romajiTitle);
+  const exactImdbId = resolvedIds?.imdb_id || null;
 
   const combined = [];
   const seenIds = new Set();
   const errors = [];
 
-  for (const q of queriesToTry) {
+  for (let idx = 0; idx < queriesToTry.length; idx++) {
+    const q = queriesToTry[idx];
+    const imdbOverride = idx === 0 ? exactImdbId : null;
     const tasks = [
-      searchOpenSubtitlesKeyless(q, season, episode, langProfile),
+      searchOpenSubtitlesKeyless(q, season, episode, langProfile, imdbOverride),
       searchGestdown(q, season, episode, langProfile)
     ];
     if (settings.communityApiUrl) {
@@ -543,6 +554,7 @@ async function handleSearchFansubs(query, season, episode) {
     subtitles: combined.slice(0, 25),
     providers,
     triedRomaji: romajiTitle,
+    resolvedIds,
     warnings: errors
   };
 }
@@ -923,6 +935,7 @@ async function flushAniListBatch() {
       if (media) {
         const score100 = media.averageScore || media.meanScore || null;
         data = {
+          id: media.id || null,
           score: score100 ? Number((score100 / 10).toFixed(1)) : null,
           popularity: media.popularity || 0,
           siteUrl: media.siteUrl || null,

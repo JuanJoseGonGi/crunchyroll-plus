@@ -54,11 +54,14 @@
     btnAutoSync: 'Auto-sync (official track)',
     btnTapSync: 'Tap-to-Sync (S)',
     btnSpeakingNow: 'Speaking now (S)',
-    dropzonePrompt: 'Drop your fansub file (.ASS, .SRT, or .VTT)',
+    dropzonePrompt: 'Drop a fansub (.ASS/.SRT/.VTT) or fandub audio (.MP3/.M4A/.OPUS/.OGG/.WAV)',
     menuItemAutoTranslate: '$1 (Auto)',
     menuItemDual: '$1 + EN (Dual)',
     menuItemFansub: 'Fansub…',
     menuItemUpload: 'Upload .ASS/.SRT…',
+    menuItemFandub: 'Fandub…',
+    menuItemUploadFandub: 'Upload .MP3/.M4A…',
+    menuItemChangeFandub: 'Change fandub audio…',
     menuItemSearchingFansubs: 'Searching fansubs…',
     menuItemNoFansubs: 'No fansubs found',
     menuItemNoKey: 'Fansubs (add SubDL/OS key in popup)',
@@ -72,6 +75,9 @@
     btnVoteDown: 'Report',
     noticeInvalidSubFile: 'Subtitle file has no valid lines.',
     noticeLoadedCues: '$1 loaded ($2 lines)',
+    noticeFandubLoaded: 'Fandub active: $1',
+    noticeFandubDisabled: 'Fandub disabled (original audio restored)',
+    noticeFandubError: 'Could not load fandub audio.',
     noticeSyncedAt: 'Synced at $1',
     noticePlayToDetect: 'Play the video to detect the official track.',
     noticeNoOfficialTrack: 'Official track not detected yet.',
@@ -83,7 +89,7 @@
     tapSyncPlayPrompt: 'Play the video to see the next line...',
     errorNoApiKey: 'Configure a free SubDL or OpenSubtitles API key in settings, or drop an .ASS/.SRT file.',
     errorSearchFailed: 'Search failed.',
-    noticeUnsupportedFormat: 'Unsupported format (use .ASS, .SRT, or .VTT).'
+    noticeUnsupportedFormat: 'Unsupported format (use .ASS/.SRT/.VTT or .MP3/.M4A/.OPUS/.OGG/.WAV).'
   };
 
   function t(key, subs) {

@@ -78,6 +78,7 @@
   let activeRendererMode = 'dom'; // 'dom' | 'libass'
   let activeAssRawText = null;
   let assLoadToken = 0;
+  let fandubController = null;
 
   let prefetchedFansubs = [];
   let fansubFetchState = 'idle'; // 'idle' | 'loading' | 'ready' | 'no_key' | 'error'
@@ -700,6 +701,10 @@
         libassRenderer = null;
         activeRendererMode = 'dom';
       }
+      if (fandubController) {
+        fandubController.dispose();
+        fandubController = null;
+      }
       videoEl = found;
       ensurePlayerUI();
     prefetchEpisodeFansubs();
@@ -707,6 +712,7 @@
       videoEl.addEventListener('seeked', onVideoSeeked);
     } else if (videoEl) {
       syncNativeSubtitlesMenu();
+      syncNativeAudioMenu();
       mountLauncherFallbackIfNeeded();
     }
   }
@@ -1116,6 +1122,183 @@
     setState(fa, activeMode === 'fansub');
   }
 
+  // --- Native Audio Menu & Local Fandub Integration ---
+
+  function isAudioFile(file) {
+    if (window.CRPlusFandub?.isSupportedAudioFile) {
+      return window.CRPlusFandub.isSupportedAudioFile(file);
+    }
+    return /\.(mp3|m4a|opus|ogg|wav)$/i.test(file?.name || '');
+  }
+
+  function ensureFandubController() {
+    if (!videoEl || !window.CRPlusFandub) return null;
+    if (!fandubController) {
+      fandubController = window.CRPlusFandub.createController({
+        video: videoEl,
+        onStateChange: () => syncNativeAudioMenu()
+      });
+    }
+    return fandubController;
+  }
+
+  function openFandubFilePicker() {
+    const input = menuEl?.querySelector('#crplus-file-fandub');
+    if (input) input.click();
+  }
+
+  function loadLocalFandubFile(file) {
+    const ctrl = ensureFandubController();
+    if (!ctrl) {
+      showNotice(t('noticeFandubError'));
+      return;
+    }
+    const res = ctrl.loadFile(file);
+    if (res?.ok) {
+      closeNativeTrackMenuIfOpen();
+      syncNativeAudioMenu();
+      showNotice(t('noticeFandubLoaded', file.name));
+    } else {
+      showNotice(t('noticeFandubError'));
+    }
+  }
+
+  function findNativeAudioMenu() {
+    const root = getPlayerRootContainer() || document;
+    const direct = root.querySelector('div[role="menu"][aria-label*="Audio" i]');
+    if (direct) return direct;
+    const menus = root.querySelectorAll('div[role="menu"]');
+    for (const m of menus) {
+      const sep = m.querySelector('[role="separator"]');
+      if (sep && /^audio$/i.test((sep.textContent || '').trim())) return m;
+    }
+    return null;
+  }
+
+  function syncNativeAudioMenu() {
+    const audioMenu = findNativeAudioMenu();
+    if (!audioMenu) return;
+
+    const listEl = audioMenu.querySelector('[class*="overflow-y-auto"]') || audioMenu.lastElementChild;
+    if (!listEl) return;
+
+    // Selecting any native Audio item disables fandub and restores original video audio.
+    if (!listEl.dataset.crplusAudioNativeBound) {
+      listEl.dataset.crplusAudioNativeBound = '1';
+      const onNativeAudioPick = (e) => {
+        const nativeItem = e.target?.closest?.('[role="menuitemradio"]:not([data-crplus-audio-item])');
+        if (nativeItem && fandubController?.getState().active) {
+          fandubController.disable();
+          updateNativeAudioMenu(listEl);
+          showNotice(t('noticeFandubDisabled'));
+        }
+      };
+      listEl.addEventListener('click', onNativeAudioPick);
+      listEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onNativeAudioPick(e);
+      });
+    }
+
+    if (!listEl.querySelector('[data-crplus-audio-item]')) {
+      const sep = document.createElement('div');
+      sep.className = 'crplus-native-sep';
+      sep.setAttribute('role', 'separator');
+      sep.textContent = 'Crunchyroll+';
+      isolatePlayerEvents(sep);
+      listEl.appendChild(sep);
+
+      const fandubRow = document.createElement('div');
+      fandubRow.className = 'crplus-native-item';
+      fandubRow.setAttribute('role', 'menuitemradio');
+      fandubRow.setAttribute('tabindex', '0');
+      fandubRow.setAttribute('aria-checked', 'false');
+      fandubRow.dataset.crplusAudioItem = 'fandub';
+      fandubRow.innerHTML =
+        '<span class="crplus-native-item-label">' +
+        `<span class="crplus-native-item-title">${escapeHtml(t('menuItemFandub'))}</span>` +
+        `<span class="crplus-native-item-sub">${escapeHtml(t('menuItemUploadFandub'))}</span>` +
+        '</span><span class="crplus-native-item-check"></span>';
+      isolatePlayerEvents(fandubRow);
+
+      const onFandubActivate = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const state = fandubController?.getState();
+        if (state?.loaded && !state.active) {
+          fandubController.enable();
+          updateNativeAudioMenu(listEl);
+          closeNativeTrackMenuIfOpen();
+          showNotice(t('noticeFandubLoaded', state.filename));
+        } else {
+          closeNativeTrackMenuIfOpen();
+          openFandubFilePicker();
+        }
+      };
+      fandubRow.addEventListener('click', onFandubActivate);
+      fandubRow.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onFandubActivate(e);
+      });
+      listEl.appendChild(fandubRow);
+
+      const changeRow = document.createElement('div');
+      changeRow.className = 'crplus-native-item';
+      changeRow.setAttribute('role', 'menuitem');
+      changeRow.setAttribute('tabindex', '0');
+      changeRow.setAttribute('aria-label', t('menuItemChangeFandub'));
+      changeRow.dataset.crplusAudioItem = 'fandub-change';
+      changeRow.hidden = true;
+      changeRow.innerHTML = `<span class="crplus-native-item-label">${escapeHtml(t('menuItemChangeFandub'))}</span><span class="crplus-native-item-check"></span>`;
+      isolatePlayerEvents(changeRow);
+
+      const onChangeFandub = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeNativeTrackMenuIfOpen();
+        openFandubFilePicker();
+      };
+      changeRow.addEventListener('click', onChangeFandub);
+      changeRow.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onChangeFandub(e);
+      });
+      listEl.appendChild(changeRow);
+    }
+
+    updateNativeAudioMenu(listEl);
+  }
+
+  function updateNativeAudioMenu(listEl) {
+    if (!listEl) return;
+    const fandubRow = listEl.querySelector('[data-crplus-audio-item="fandub"]');
+    const changeRow = listEl.querySelector('[data-crplus-audio-item="fandub-change"]');
+    if (!fandubRow) return;
+
+    const state = fandubController?.getState() || { active: false, loaded: false, filename: '' };
+    const titleText = t('menuItemFandub');
+    const subText = state.loaded ? state.filename : t('menuItemUploadFandub');
+    const checked = Boolean(state.active);
+
+    const titleEl = fandubRow.querySelector('.crplus-native-item-title');
+    const subEl = fandubRow.querySelector('.crplus-native-item-sub');
+    const checkEl = fandubRow.querySelector('.crplus-native-item-check');
+
+    if (titleEl && titleEl.textContent !== titleText) titleEl.textContent = titleText;
+    if (subEl && subEl.textContent !== subText) subEl.textContent = subText;
+
+    const ariaLabel = `${titleText} (${subText})`;
+    if (fandubRow.getAttribute('aria-label') !== ariaLabel) {
+      fandubRow.setAttribute('aria-label', ariaLabel);
+    }
+    if (fandubRow.getAttribute('aria-checked') !== String(checked)) {
+      fandubRow.setAttribute('aria-checked', String(checked));
+      fandubRow.classList.toggle('is-checked', checked);
+      if (checkEl) checkEl.innerHTML = checked ? CHECK_ICON_SVG : '';
+    }
+
+    if (changeRow) {
+      changeRow.hidden = !state.loaded;
+    }
+  }
+
   function mountLauncherFallbackIfNeeded() {
     if (!launcherBtnEl) return;
     if (hasNativeTrackMenuButton()) {
@@ -1200,6 +1383,7 @@
               ${escapeHtml(t('playerUploadSub'))}
               <input type="file" id="crplus-file-sub" accept=".srt,.ass,.ssa,.vtt" hidden />
             </label>
+            <input type="file" id="crplus-file-fandub" accept=".mp3,.m4a,.opus,.ogg,.wav" hidden />
             <button type="button" id="crplus-menu-close" class="crplus-icon-btn" aria-label="Close">✕</button>
           </div>
         </div>
@@ -1280,6 +1464,7 @@
     }
 
     syncNativeSubtitlesMenu();
+    syncNativeAudioMenu();
     updateLauncherUI();
     updateMenuUI();
   }
@@ -1358,6 +1543,16 @@
       readLocalSubtitleFile(file);
       fileInput.value = '';
     });
+
+    const fandubFileInput = menuEl.querySelector('#crplus-file-fandub');
+    if (fandubFileInput) {
+      fandubFileInput.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        loadLocalFandubFile(file);
+        fandubFileInput.value = '';
+      });
+    }
 
     menuEl.querySelector('#crplus-search-form').addEventListener('submit', onSearchSubmit);
 
@@ -1679,6 +1874,8 @@
       const file = e.dataTransfer?.files?.[0];
       if (file && /\.(ass|ssa|srt|vtt)$/i.test(file.name)) {
         readLocalSubtitleFile(file);
+      } else if (file && isAudioFile(file)) {
+        loadLocalFandubFile(file);
       } else if (file) {
         showNotice(t('noticeUnsupportedFormat'));
       }

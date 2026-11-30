@@ -366,6 +366,218 @@ test('end-to-end compatibility with src/community-client.js', async () => {
   }
 });
 
+async function sha256Prefix4(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 4);
+}
+
+test('track_type supports fandub alongside default fansub and validates input', async () => {
+  const env = makeEnv();
+
+  // Default submission (no trackType) defaults to 'fansub'
+  const fansubPost = await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({ episodeId: 'EP_TRACK1', fileId: 'fs-1' }),
+      ip: '198.51.100.30'
+    }),
+    env
+  );
+  assert.equal(fansubPost.status, 200);
+
+  // Fandub submission on the same episode
+  const fandubPost = await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({
+        episodeId: 'EP_TRACK1',
+        trackType: 'fandub',
+        provider: 'community-audio',
+        fileId: 'fd-1',
+        downloadUrl: 'https://cdn.example.com/fandub/ep01.opus',
+        name: 'Fandub ES-LA (Estudio Fan)',
+        author: 'EstudioFan',
+        offsetSec: 0.35
+      }),
+      ip: '198.51.100.31'
+    }),
+    env
+  );
+  assert.equal(fandubPost.status, 200);
+
+  const fandubRes = await worker.fetch(
+    jsonRequest('/v1/episodes/EP_TRACK1?trackType=fandub'),
+    env
+  );
+  assert.equal(fandubRes.status, 200);
+  const fandub = await fandubRes.json();
+  assert.equal(fandub.trackType, 'fandub');
+  assert.equal(fandub.fileId, 'fd-1');
+  assert.equal(fandub.offsetSec, 0.35);
+
+  const fansubRes = await worker.fetch(
+    jsonRequest('/v1/episodes/EP_TRACK1?trackType=fansub'),
+    env
+  );
+  assert.equal(fansubRes.status, 200);
+  const fansub = await fansubRes.json();
+  assert.equal(fansub.trackType, 'fansub');
+  assert.equal(fansub.fileId, 'fs-1');
+
+  // Invalid trackType returns 400
+  const badPost = await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({ trackType: 'dub-invalid' }),
+      ip: '198.51.100.32'
+    }),
+    env
+  );
+  assert.equal(badPost.status, 400);
+
+  const badGet = await worker.fetch(
+    jsonRequest('/v1/episodes/EP_TRACK1?trackType=invalid'),
+    env
+  );
+  assert.equal(badGet.status, 400);
+});
+
+test('videoDuration detects >2.0s mismatch and prefers matching entries when available', async () => {
+  const env = makeEnv();
+
+  // Entry A: 2 upvotes, stored videoDuration = 1400.0s (e.g. TV cut)
+  const cutA = sampleVote({
+    episodeId: 'EP_DUR1',
+    fileId: 'cut-a',
+    downloadUrl: 'https://jimaku.cc/dl/cut-a.ass',
+    videoDuration: 1400.0
+  });
+  await worker.fetch(jsonRequest('/v1/votes', { method: 'POST', body: cutA, ip: '198.51.100.40' }), env);
+  await worker.fetch(jsonRequest('/v1/votes', { method: 'POST', body: cutA, ip: '198.51.100.41' }), env);
+
+  // Within 2.0s tolerance -> durationMismatch: false
+  const withinTol = await (
+    await worker.fetch(jsonRequest('/v1/episodes/EP_DUR1?videoDuration=1401.8'), env)
+  ).json();
+  assert.equal(withinTol.fileId, 'cut-a');
+  assert.equal(withinTol.videoDuration, 1400.0);
+  assert.equal(withinTol.durationMismatch, false);
+
+  // > 2.0s difference with no matching alternative -> returns best entry flagged durationMismatch: true
+  const onlyMismatched = await (
+    await worker.fetch(jsonRequest('/v1/episodes/EP_DUR1?videoDuration=1425.0'), env)
+  ).json();
+  assert.equal(onlyMismatched.fileId, 'cut-a');
+  assert.equal(onlyMismatched.durationMismatch, true);
+
+  // Add Entry B (1 upvote) matching 1425.0s -> mismatched Entry A is excluded in favor of Entry B
+  const cutB = sampleVote({
+    episodeId: 'EP_DUR1',
+    fileId: 'cut-b',
+    downloadUrl: 'https://jimaku.cc/dl/cut-b.ass',
+    videoDuration: 1424.5
+  });
+  await worker.fetch(jsonRequest('/v1/votes', { method: 'POST', body: cutB, ip: '198.51.100.42' }), env);
+
+  const matched = await (
+    await worker.fetch(jsonRequest('/v1/episodes/EP_DUR1?videoDuration=1425.0'), env)
+  ).json();
+  assert.equal(matched.fileId, 'cut-b');
+  assert.equal(matched.videoDuration, 1424.5);
+  assert.equal(matched.durationMismatch, false);
+
+  // Invalid videoDuration in POST or GET returns 400
+  const badPost = await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({ videoDuration: -10 }),
+      ip: '198.51.100.43'
+    }),
+    env
+  );
+  assert.equal(badPost.status, 400);
+
+  const badGet = await worker.fetch(
+    jsonRequest('/v1/episodes/EP_DUR1?videoDuration=notanumber'),
+    env
+  );
+  assert.equal(badGet.status, 400);
+});
+
+test('GET /v1/episodes/prefix/:hex4 returns k-anonymous summaries with Cache-Control', async () => {
+  const env = makeEnv();
+  const epId = 'G14U4207P';
+  const hex4 = await sha256Prefix4(epId);
+
+  // Empty prefix returns 200 with empty list and Cache-Control header
+  const emptyRes = await worker.fetch(jsonRequest(`/v1/episodes/prefix/${hex4}`), env);
+  assert.equal(emptyRes.status, 200);
+  assert.equal(emptyRes.headers.get('Cache-Control'), 'public, max-age=120');
+  assert.equal(emptyRes.headers.get('Access-Control-Allow-Origin'), '*');
+  const emptyData = await emptyRes.json();
+  assert.deepEqual(emptyData, { prefix: hex4, episodes: [] });
+
+  // Add a fansub and a fandub for the episode
+  await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({ episodeId: epId, offsetSec: 1.5, videoDuration: 1420 }),
+      ip: '198.51.100.50'
+    }),
+    env
+  );
+  await worker.fetch(
+    jsonRequest('/v1/votes', {
+      method: 'POST',
+      body: sampleVote({
+        episodeId: epId,
+        trackType: 'fandub',
+        provider: 'community-audio',
+        fileId: 'fd-pref',
+        downloadUrl: 'https://cdn.example.com/fandub/pref.mp3',
+        offsetSec: -0.25,
+        videoDuration: 1420
+      }),
+      ip: '198.51.100.51'
+    }),
+    env
+  );
+
+  const res = await worker.fetch(jsonRequest(`/v1/episodes/prefix/${hex4}`), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Cache-Control'), 'public, max-age=120');
+  const data = await res.json();
+  assert.equal(data.prefix, hex4);
+  assert.equal(data.episodes.length, 2);
+
+  const fansubEntry = data.episodes.find((e) => e.trackType === 'fansub');
+  const fandubEntry = data.episodes.find((e) => e.trackType === 'fandub');
+  assert.equal(fansubEntry.episodeId, epId);
+  assert.equal(fansubEntry.offsetSec, 1.5);
+  assert.equal(fansubEntry.videoDuration, 1420);
+  assert.equal(fandubEntry.fileId, 'fd-pref');
+  assert.equal(fandubEntry.offsetSec, -0.25);
+
+  // Filter prefix lookup by trackType
+  const filteredRes = await worker.fetch(
+    jsonRequest(`/v1/episodes/prefix/${hex4}?trackType=fandub`),
+    env
+  );
+  const filtered = await filteredRes.json();
+  assert.equal(filtered.episodes.length, 1);
+  assert.equal(filtered.episodes[0].trackType, 'fandub');
+
+  // Invalid prefix rejected with 400
+  for (const bad of ['abc', 'abcde', 'ABCD', 'zzzz']) {
+    const badRes = await worker.fetch(jsonRequest(`/v1/episodes/prefix/${bad}`), env);
+    assert.equal(badRes.status, 400, `Expected 400 for prefix ${bad}`);
+  }
+});
+
 test('GET /v1/search aggregates community D1 matches with upstream providers by language', async () => {
   const mockFetch = async (urlStr) => {
     if (urlStr.includes('v3-cinemeta.strem.io')) {

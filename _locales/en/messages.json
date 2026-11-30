@@ -79,11 +79,14 @@
   "btnAutoSync": { "message": "Auto-sync (official track)" },
   "btnTapSync": { "message": "Tap-to-Sync (S)" },
   "btnSpeakingNow": { "message": "Speaking now (S)" },
-  "dropzonePrompt": { "message": "Drop your fansub file (.ASS, .SRT, or .VTT)" },
+  "dropzonePrompt": { "message": "Drop a fansub (.ASS/.SRT/.VTT) or fandub audio (.MP3/.M4A/.OPUS/.OGG/.WAV)" },
   "menuItemAutoTranslate": { "message": "$1 (Auto)" },
   "menuItemDual": { "message": "$1 + EN (Dual)" },
   "menuItemFansub": { "message": "Fansub…" },
   "menuItemUpload": { "message": "Upload .ASS/.SRT…" },
+  "menuItemFandub": { "message": "Fandub…" },
+  "menuItemUploadFandub": { "message": "Upload .MP3/.M4A…" },
+  "menuItemChangeFandub": { "message": "Change fandub audio…" },
   "menuItemSearchingFansubs": { "message": "Searching fansubs…" },
   "menuItemNoFansubs": { "message": "No fansubs found" },
   "menuItemNoKey": { "message": "Fansubs (add SubDL/OS key in popup)" },
@@ -97,6 +100,9 @@
   "btnVoteDown": { "message": "Report" },
   "noticeInvalidSubFile": { "message": "Subtitle file has no valid lines." },
   "noticeLoadedCues": { "message": "$1 loaded ($2 lines)" },
+  "noticeFandubLoaded": { "message": "Fandub active: $1" },
+  "noticeFandubDisabled": { "message": "Fandub disabled (original audio restored)" },
+  "noticeFandubError": { "message": "Could not load fandub audio." },
   "noticeSyncedAt": { "message": "Synced at $1" },
   "noticePlayToDetect": { "message": "Play the video to detect the official track." },
   "noticeNoOfficialTrack": { "message": "Official track not detected yet." },
@@ -108,5 +114,5 @@
   "tapSyncPlayPrompt": { "message": "Play the video to see the next line..." },
   "errorNoApiKey": { "message": "Configure a free SubDL or OpenSubtitles API key in settings, or drop an .ASS/.SRT file." },
   "errorSearchFailed": { "message": "Search failed." },
-  "noticeUnsupportedFormat": { "message": "Unsupported format (use .ASS, .SRT, or .VTT)." }
+  "noticeUnsupportedFormat": { "message": "Unsupported format (use .ASS/.SRT/.VTT or .MP3/.M4A/.OPUS/.OGG/.WAV)." }
 }

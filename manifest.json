@@ -20,7 +20,8 @@
     "https://opensubtitles-v3.strem.io/*",
     "https://*.strem.io/*",
     "https://api.gestdown.info/*",
-    "https://sub.wyzie.io/*"
+    "https://sub.wyzie.io/*",
+    "https://raw.githubusercontent.com/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -76,6 +77,7 @@
         "vendor/libass/subtitles-octopus.js",
         "src/libass-renderer.js",
         "src/sub-sync.js",
+        "src/fandub-audio.js",
         "src/content-player.js"
       ],
       "css": ["src/styles/player.css"],
