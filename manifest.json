@@ -18,7 +18,9 @@
     "https://api.opensubtitles.com/*",
     "https://v3-cinemeta.strem.io/*",
     "https://opensubtitles-v3.strem.io/*",
-    "https://*.strem.io/*"
+    "https://*.strem.io/*",
+    "https://api.gestdown.info/*",
+    "https://sub.wyzie.io/*"
   ],
   "icons": {
     "16": "icons/icon16.png",

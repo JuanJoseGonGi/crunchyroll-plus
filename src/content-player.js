@@ -892,7 +892,13 @@
 
   function formatFansubMenuLabel(item) {
     const providerTag =
-      item.provider === 'opensubtitles' || item.provider === 'opensubtitles-v3' ? 'OpenSubtitles' : 'SubDL';
+      item.provider === 'opensubtitles' || item.provider === 'opensubtitles-v3'
+        ? 'OpenSubtitles'
+        : item.provider === 'gestdown'
+          ? 'Addic7ed'
+          : item.provider === 'wyzie'
+            ? 'Wyzie'
+            : 'SubDL';
     const who = item.author || providerTag;
     const fmt = /\.(ass|ssa)$/i.test(item.name || '') ? 'ASS' : 'SRT';
     return {

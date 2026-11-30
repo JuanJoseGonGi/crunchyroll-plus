@@ -344,6 +344,60 @@ function getLangProfile(lang) {
 }
 
 const imdbIdCache = new Map(); // normalized title -> imdbId | null
+const gestdownShowCache = new Map(); // normalized title -> showId | null
+
+async function resolveGestdownShowId(query) {
+  const norm = normalizeTitle(query);
+  if (!norm) return null;
+  if (gestdownShowCache.has(norm)) return gestdownShowCache.get(norm);
+  try {
+    const resp = await fetch(
+      `https://api.gestdown.info/shows/search/${encodeURIComponent(query)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!resp.ok) {
+      gestdownShowCache.set(norm, null);
+      return null;
+    }
+    const data = await resp.json();
+    const shows = Array.isArray(data.shows) ? data.shows : [];
+    const exact = shows.find((s) => normalizeTitle(s.name).startsWith(norm)) || shows[0];
+    const id = exact?.id || null;
+    gestdownShowCache.set(norm, id);
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+async function searchGestdown(query, season, episode, langProfile) {
+  if (!episode) return [];
+  const showId = await resolveGestdownShowId(query);
+  if (!showId) return [];
+  const s = Number(season || 1);
+  const e = Number(episode);
+  const resp = await fetch(
+    `https://api.gestdown.info/subtitles/get/${encodeURIComponent(showId)}/${s}/${e}/${encodeURIComponent(langProfile.code)}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const list = Array.isArray(data.matchingSubtitles) ? data.matchingSubtitles : [];
+  return list
+    .filter((sub) => sub.completed && sub.downloadUri)
+    .slice(0, 8)
+    .map((sub) => ({
+      provider: 'gestdown',
+      id: `gd:${sub.subtitleId}`,
+      name: `${data.episode?.show || query} S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')} (${sub.version || 'Addic7ed'}).srt`,
+      author: sub.source || 'Addic7ed',
+      season: s,
+      episode: e,
+      language: langProfile.code,
+      downloads: Number(sub.downloadCount || 0),
+      url: `https://api.gestdown.info${sub.downloadUri}`
+    }));
+}
 
 async function resolveImdbId(query) {
   const norm = normalizeTitle(query);
@@ -411,7 +465,7 @@ async function handleSearchFansubs(query, season, episode) {
   const subdlKey = (settings.subdlApiKey || '').trim();
   const osKey = (settings.openSubtitlesApiKey || '').trim();
 
-  const providers = ['OpenSubtitles'];
+  const providers = ['OpenSubtitles', 'Addic7ed'];
   if (subdlKey) providers.push('SubDL');
   if (osKey) providers.push('OpenSubtitles API');
 
@@ -433,7 +487,10 @@ async function handleSearchFansubs(query, season, episode) {
   const errors = [];
 
   for (const q of queriesToTry) {
-    const tasks = [searchOpenSubtitlesKeyless(q, season, episode, langProfile)];
+    const tasks = [
+      searchOpenSubtitlesKeyless(q, season, episode, langProfile),
+      searchGestdown(q, season, episode, langProfile)
+    ];
     if (settings.communityApiUrl) {
       tasks.push(
         searchCommunityFansubs(settings.communityApiUrl, {

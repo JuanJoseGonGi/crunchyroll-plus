@@ -311,6 +311,73 @@ async function fetchSubdlSubs(apiKey, query, season, episode, lang, fetchFn) {
     }));
 }
 
+async function fetchGestdownSubs(query, season, episode, lang, fetchFn) {
+  if (!episode) return [];
+  const showResp = await fetchFn(
+    `https://api.gestdown.info/shows/search/${encodeURIComponent(query)}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!showResp.ok) return [];
+  const showData = await showResp.json();
+  const showId = (showData.shows || [])[0]?.id;
+  if (!showId) return [];
+  const s = Number(season || 1);
+  const e = Number(episode);
+  const resp = await fetchFn(
+    `https://api.gestdown.info/subtitles/get/${encodeURIComponent(showId)}/${s}/${e}/${encodeURIComponent(lang.code)}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  return (data.matchingSubtitles || [])
+    .filter((sub) => sub.completed && sub.downloadUri)
+    .slice(0, 8)
+    .map((sub) => ({
+      provider: 'gestdown',
+      id: `gd:${sub.subtitleId}`,
+      name: `${data.episode?.show || query} S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')} (${sub.version || 'Addic7ed'}).srt`,
+      author: sub.source || 'Addic7ed',
+      season: s,
+      episode: e,
+      language: lang.code,
+      downloads: Number(sub.downloadCount || 0),
+      url: `https://api.gestdown.info${sub.downloadUri}`
+    }));
+}
+
+async function fetchWyzieSubs(apiKey, query, season, episode, lang, fetchFn) {
+  if (!episode) return [];
+  const imdbId = await fetchImdbFromCinemeta(query, fetchFn);
+  if (!imdbId) return [];
+  const s = Number(season || 1);
+  const e = Number(episode);
+  const params = new URLSearchParams({
+    id: imdbId,
+    season: String(s),
+    episode: String(e),
+    language: lang.code,
+    key: apiKey
+  });
+  const resp = await fetchFn(`https://sub.wyzie.io/search?${params.toString()}`);
+  if (!resp.ok) return [];
+  const list = await resp.json();
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((sub) => sub?.url)
+    .slice(0, 10)
+    .map((sub) => ({
+      provider: 'wyzie',
+      id: `wyzie:${sub.id || sub.url}`,
+      name: sub.fileName || sub.display || 'Subtitle',
+      author: sub.source || 'Wyzie',
+      season: s,
+      episode: e,
+      language: sub.language || lang.code,
+      downloads: 0,
+      url: sub.url
+    }));
+}
+
 async function handleSearch(url, env) {
   const q = (url.searchParams.get('q') || '').trim();
   const season = url.searchParams.get('s') ? Number(url.searchParams.get('s')) : null;
@@ -363,12 +430,18 @@ async function handleSearch(url, env) {
     }
   }
 
-  // 2. Server-side subtitle aggregation (OpenSubtitles v3 + optional SubDL secret)
+  // 2. Server-side subtitle aggregation (OpenSubtitles v3 + Gestdown/Addic7ed + optional SubDL/Wyzie secrets)
   const fetchFn = env?.FETCH || fetch;
   if (q && env?.DISABLE_UPSTREAM_SEARCH !== '1') {
-    const tasks = [fetchOs3Subs(q, season, episode, lang, fetchFn)];
+    const tasks = [
+      fetchOs3Subs(q, season, episode, lang, fetchFn),
+      fetchGestdownSubs(q, season, episode, lang, fetchFn)
+    ];
     if (env?.SUBDL_API_KEY) {
       tasks.push(fetchSubdlSubs(env.SUBDL_API_KEY, q, season, episode, lang, fetchFn));
+    }
+    if (env?.WYZIE_API_KEY) {
+      tasks.push(fetchWyzieSubs(env.WYZIE_API_KEY, q, season, episode, lang, fetchFn));
     }
     const settled = await Promise.allSettled(tasks);
     for (const res of settled) {
