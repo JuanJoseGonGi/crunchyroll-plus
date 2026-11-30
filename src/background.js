@@ -582,7 +582,10 @@ async function handleSearchFansubs(query, season, episode) {
   const providers = ['OpenSubtitles', 'Addic7ed'];
   if (subdlKey) providers.push('SubDL');
   if (osKey) providers.push('OpenSubtitles API');
-  const subdivxConfigured = isSubdivxConfigured(settings);
+  // Subdivx is Spanish-only; never offer Spanish results when the user asked
+  // for another target language.
+  const subdivxConfigured =
+    isSubdivxConfigured(settings) && String(settings.targetLanguage || 'es').toLowerCase().startsWith('es');
   if (subdivxConfigured) providers.push('Subdivx');
 
   let romajiTitle = null;

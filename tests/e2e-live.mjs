@@ -271,6 +271,20 @@ async function runLocalMv3ExtensionTests() {
     try {
       const health = await fetch(`${subdivxBridgeUrl}/health`).then((r) => (r.ok ? r.json() : null));
       if (health?.ok) {
+        // Warm the Cloudflare session before the extension search. A cold bridge
+        // can spend 20-40 s re-solving; the product's 8 s grace only applies once
+        // another provider already has the exact episode.
+        await fetch(`${subdivxBridgeUrl}/subtitles/search`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(subdivxBridgeToken ? { Authorization: `Bearer ${subdivxBridgeToken}` } : {})
+          },
+          body: JSON.stringify({ query: 'Sousou no Frieren', season: 1, episode: 1 })
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+
         subdivxCheck = await session.evalJs(`(async () => {
           await chrome.runtime.sendMessage({
             type: 'SAVE_SETTINGS',
@@ -287,10 +301,16 @@ async function runLocalMv3ExtensionTests() {
           });
           const item = (search?.subtitles || []).find((entry) => entry.provider === 'subdivx');
           if (!item) {
-            return { ok: false, providerCounts: (search?.subtitles || []).reduce((acc, entry) => {
-              acc[entry.provider] = (acc[entry.provider] || 0) + 1;
-              return acc;
-            }, {}), error: search?.error || null };
+            return {
+              ok: false,
+              providerCounts: (search?.subtitles || []).reduce((acc, entry) => {
+                acc[entry.provider] = (acc[entry.provider] || 0) + 1;
+                return acc;
+              }, {}),
+              providers: search?.providers || [],
+              warnings: search?.warnings || [],
+              error: search?.error || null
+            };
           }
           const download = await chrome.runtime.sendMessage({ type: 'DOWNLOAD_FANSUB', item });
           return {
