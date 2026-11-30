@@ -1,0 +1,12 @@
+name = "crunchyroll-plus-community"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+RATE_LIMIT_PER_MINUTE = "20"
+
+# Ejecuta `npx wrangler d1 create crunchyroll-plus-community` y reemplaza database_id abajo.
+[[d1_databases]]
+binding = "DB"
+database_name = "crunchyroll-plus-community"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

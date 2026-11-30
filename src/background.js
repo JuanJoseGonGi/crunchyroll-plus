@@ -1,0 +1,885 @@
+// Crunchyroll+ Background Service Worker (ES Module)
+// Unified fansub search (SubDL + OpenSubtitles), LRU subtitle cache,
+// episode detection relay, series preferences, community curation, translation & AniList ratings.
+
+import { fetchCommunityMatch, submitCommunityVote } from './community-client.js';
+
+const DEFAULT_SETTINGS = {
+  // Subtitles & Fansubs
+  autoTranslateWhenNoEs: true,
+  autoLoadPreferredFansub: true,
+  autoSyncWithOfficial: true,
+  dualSubtitles: false,
+  hideNativeSubsWhenActive: true,
+  translatorEngine: 'google', // 'google' | 'deepl'
+  deeplApiKey: '',
+  subdlApiKey: '',
+  openSubtitlesApiKey: '',
+  communityApiUrl: '',
+  subtitleFontSize: 22,
+  subtitleBgOpacity: 0.72,
+
+  // Catalog filters
+  showFilterBar: true,
+  showRatingBadges: true,
+  hideDroppedInCatalog: true,
+  defaultMinRating: 0,
+
+  // History / Dropped
+  syncDeleteWithCrunchyroll: true
+};
+
+// In-memory LRU caches (lightweight, never bloat disk)
+const translationCache = new Map();
+const ratingCache = new Map();
+const pendingRatingRequests = new Map();
+const tabEpisodeMap = new Map(); // tabId -> { seriesTitle, seriesKey, season, episode, episodeId }
+const subtitleLruCache = new Map(); // cacheKey -> { filename, format, text }
+const MAX_SUBTITLE_LRU = 8;
+
+function lruGet(key) {
+  if (!subtitleLruCache.has(key)) return null;
+  const val = subtitleLruCache.get(key);
+  subtitleLruCache.delete(key);
+  subtitleLruCache.set(key, val);
+  return val;
+}
+
+function lruSet(key, val) {
+  if (subtitleLruCache.has(key)) subtitleLruCache.delete(key);
+  subtitleLruCache.set(key, val);
+  if (subtitleLruCache.size > MAX_SUBTITLE_LRU) {
+    const oldest = subtitleLruCache.keys().next().value;
+    subtitleLruCache.delete(oldest);
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabEpisodeMap.delete(tabId);
+});
+
+chrome.runtime.onInstalled.addListener(async () => {
+  const existing = await chrome.storage.local.get([
+    'settings',
+    'droppedAnime',
+    'droppedAnimeByProfile',
+    'seriesPrefs',
+    'seriesPrefsByProfile',
+    'activeProfile'
+  ]);
+  const droppedByProfile = existing.droppedAnimeByProfile || {};
+  if (existing.droppedAnime && Object.keys(existing.droppedAnime).length > 0 && !droppedByProfile.default) {
+    droppedByProfile.default = existing.droppedAnime;
+  }
+  const prefsByProfile = existing.seriesPrefsByProfile || {};
+  if (existing.seriesPrefs && Object.keys(existing.seriesPrefs).length > 0 && !prefsByProfile.default) {
+    prefsByProfile.default = existing.seriesPrefs;
+  }
+  await chrome.storage.local.set({
+    settings: { ...DEFAULT_SETTINGS, ...(existing.settings || {}) },
+    activeProfile: existing.activeProfile || { id: 'default', name: null },
+    droppedAnimeByProfile: droppedByProfile,
+    seriesPrefsByProfile: prefsByProfile
+  });
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || !message.type) return false;
+  const tabId = sender?.tab?.id;
+
+  switch (message.type) {
+    case 'GET_SETTINGS':
+      handleGetSettings().then(sendResponse);
+      return true;
+
+    case 'SAVE_SETTINGS':
+      handleSaveSettings(message.settings).then(sendResponse);
+      return true;
+
+    case 'REPORT_CURRENT_EPISODE':
+      if (tabId != null && message.episodeInfo) {
+        tabEpisodeMap.set(tabId, { ...message.episodeInfo, updatedAt: Date.now() });
+      }
+      sendResponse({ ok: true });
+      return false;
+
+    case 'GET_CURRENT_EPISODE':
+      sendResponse({ ok: true, episodeInfo: tabId != null ? tabEpisodeMap.get(tabId) || null : null });
+      return false;
+
+    case 'GET_SERIES_PREF':
+      handleGetSeriesPref(message.seriesKey).then(sendResponse);
+      return true;
+
+    case 'SAVE_SERIES_PREF':
+      handleSaveSeriesPref(message.seriesKey, message.pref).then(sendResponse);
+      return true;
+
+    case 'GET_COMMUNITY_MATCH':
+      handleGetCommunityMatch(message.episodeId).then(sendResponse);
+      return true;
+
+    case 'SUBMIT_COMMUNITY_VOTE':
+      handleSubmitCommunityVote(message.payload).then(sendResponse);
+      return true;
+
+    case 'SEARCH_FANSUBS':
+      handleSearchFansubs(message.query, message.season, message.episode)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+
+    case 'DOWNLOAD_FANSUB':
+      handleDownloadFansub(message.item)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+
+    case 'TRANSLATE_BATCH':
+      handleTranslateBatch(message.texts, message.sourceLang || 'en', message.targetLang || 'es')
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+
+    case 'FETCH_SUBTITLE_TEXT':
+      handleFetchSubtitleText(message.url)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+
+    case 'GET_ANIME_RATING':
+      handleGetAnimeRating(message.title)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+
+    case 'SET_ACTIVE_PROFILE':
+      handleSetActiveProfile(message.profile).then(sendResponse);
+      return true;
+
+    case 'GET_ACTIVE_PROFILE':
+      handleGetActiveProfile().then(sendResponse);
+      return true;
+
+    case 'CLEAR_DROPPED_ANIME':
+      handleClearDropped().then(sendResponse);
+      return true;
+
+    case 'ADD_DROPPED_ANIME':
+      handleAddDropped(message.item).then(sendResponse);
+      return true;
+
+    case 'REMOVE_DROPPED_ANIME':
+      handleRemoveDropped(message.key).then(sendResponse);
+      return true;
+
+    case 'GET_DROPPED_ANIME':
+      handleGetDropped().then(sendResponse);
+      return true;
+
+    default:
+      return false;
+  }
+});
+
+async function handleGetSettings() {
+  const res = await chrome.storage.local.get('settings');
+  return { ok: true, settings: { ...DEFAULT_SETTINGS, ...(res.settings || {}) } };
+}
+
+let settingsWriteChain = Promise.resolve();
+
+async function handleSaveSettings(partial) {
+  const run = settingsWriteChain.then(async () => {
+    const res = await chrome.storage.local.get('settings');
+    const next = { ...DEFAULT_SETTINGS, ...(res.settings || {}), ...partial };
+    await chrome.storage.local.set({ settings: next });
+    return { ok: true, settings: next };
+  });
+  settingsWriteChain = run.catch(() => {});
+  return run;
+}
+
+async function getActiveProfileObj() {
+  const res = await chrome.storage.local.get('activeProfile');
+  return res.activeProfile && res.activeProfile.id ? res.activeProfile : { id: 'default', name: null };
+}
+
+async function handleGetActiveProfile() {
+  const activeProfile = await getActiveProfileObj();
+  return { ok: true, activeProfile };
+}
+
+async function handleSetActiveProfile(profile) {
+  if (!profile?.id) return { ok: false };
+  const nextProfile = { id: String(profile.id), name: profile.name ? String(profile.name) : null };
+  await chrome.storage.local.set({ activeProfile: nextProfile });
+  const res = await chrome.storage.local.get('droppedAnimeByProfile');
+  const byProfile = res.droppedAnimeByProfile || {};
+  return {
+    ok: true,
+    activeProfile: nextProfile,
+    droppedAnime: byProfile[nextProfile.id] || {}
+  };
+}
+
+async function handleGetSeriesPref(seriesKey) {
+  if (!seriesKey) return { ok: true, pref: null };
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('seriesPrefsByProfile');
+  const profilePrefs = (res.seriesPrefsByProfile || {})[activeProfile.id] || {};
+  return { ok: true, pref: profilePrefs[seriesKey] || null };
+}
+
+async function handleSaveSeriesPref(seriesKey, pref) {
+  if (!seriesKey) return { ok: false };
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('seriesPrefsByProfile');
+  const byProfile = res.seriesPrefsByProfile || {};
+  const profilePrefs = byProfile[activeProfile.id] || {};
+  profilePrefs[seriesKey] = { ...(profilePrefs[seriesKey] || {}), ...pref, updatedAt: Date.now() };
+  byProfile[activeProfile.id] = profilePrefs;
+  await chrome.storage.local.set({ seriesPrefsByProfile: byProfile });
+  return { ok: true, pref: profilePrefs[seriesKey] };
+}
+
+async function handleGetCommunityMatch(episodeId) {
+  const { settings } = await handleGetSettings();
+  if (!settings.communityApiUrl) {
+    return { ok: true, configured: false, match: null };
+  }
+  const match = await fetchCommunityMatch(settings.communityApiUrl, episodeId);
+  return { ok: true, configured: true, match };
+}
+
+async function handleSubmitCommunityVote(payload) {
+  const { settings } = await handleGetSettings();
+  return submitCommunityVote(settings.communityApiUrl, payload);
+}
+
+async function handleGetDropped() {
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('droppedAnimeByProfile');
+  const byProfile = res.droppedAnimeByProfile || {};
+  return { ok: true, activeProfile, droppedAnime: byProfile[activeProfile.id] || {} };
+}
+
+async function handleAddDropped(item) {
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('droppedAnimeByProfile');
+  const byProfile = res.droppedAnimeByProfile || {};
+  const dropped = byProfile[activeProfile.id] || {};
+  const key = item.id || normalizeTitle(item.title);
+  dropped[key] = {
+    key,
+    id: item.id || null,
+    episodeId: item.episodeId || null,
+    title: item.title || 'Anime sin título',
+    url: item.url || '',
+    addedAt: Date.now()
+  };
+  byProfile[activeProfile.id] = dropped;
+  await chrome.storage.local.set({ droppedAnimeByProfile: byProfile });
+  return { ok: true, activeProfile, droppedAnime: dropped };
+}
+
+async function handleRemoveDropped(key) {
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('droppedAnimeByProfile');
+  const byProfile = res.droppedAnimeByProfile || {};
+  const dropped = byProfile[activeProfile.id] || {};
+  delete dropped[key];
+  byProfile[activeProfile.id] = dropped;
+  await chrome.storage.local.set({ droppedAnimeByProfile: byProfile });
+  return { ok: true, activeProfile, droppedAnime: dropped };
+}
+
+async function handleClearDropped() {
+  const activeProfile = await getActiveProfileObj();
+  const res = await chrome.storage.local.get('droppedAnimeByProfile');
+  const byProfile = res.droppedAnimeByProfile || {};
+  byProfile[activeProfile.id] = {};
+  await chrome.storage.local.set({ droppedAnimeByProfile: byProfile });
+  return { ok: true, activeProfile, droppedAnime: {} };
+}
+
+function assertHttpsUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ''));
+  } catch {
+    throw new Error('URL inválida');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Solo se permiten URLs HTTPS');
+  }
+  return parsed.href;
+}
+
+async function handleFetchSubtitleText(url) {
+  const safeUrl = assertHttpsUrl(url);
+  const resp = await fetch(safeUrl);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const text = await resp.text();
+  return { ok: true, text };
+}
+
+// --- Unified Fansub Search (SubDL + OpenSubtitles + AnimeTosho keyless + Romaji fallback) ---
+
+function isAiGeneratedSub(item) {
+  return /\b(subdl\s*ai|ai[\s._-]*translat|machine[\s._-]*translat)\b/i.test(
+    `${item.author || ''} ${item.name || ''}`
+  );
+}
+
+function matchesRequestedEpisode(item, season, episode) {
+  // Reject results explicitly tagged as a DIFFERENT season or DIFFERENT episode
+  if (season && item.season && Number(item.season) !== Number(season)) return false;
+  if (episode && item.episode && Number(item.episode) !== Number(episode)) return false;
+  return true;
+}
+
+async function handleSearchFansubs(query, season, episode) {
+  const { settings } = await handleGetSettings();
+  const subdlKey = (settings.subdlApiKey || '').trim();
+  const osKey = (settings.openSubtitlesApiKey || '').trim();
+
+  // Resolve Japanese romaji alias from AniList (cached) to catch fansubs indexed by romaji
+  let romajiTitle = null;
+  try {
+    const meta = await handleGetAnimeRating(query);
+    if (meta?.rating?.romaji && normalizeTitle(meta.rating.romaji) !== normalizeTitle(query)) {
+      romajiTitle = meta.rating.romaji;
+    }
+  } catch {
+    // ignore
+  }
+
+  const queriesToTry = [query];
+  if (romajiTitle) queriesToTry.push(romajiTitle);
+
+  const combined = [];
+  const seenIds = new Set();
+  const errors = [];
+
+  for (const q of queriesToTry) {
+    const tasks = [];
+    if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode));
+    if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode));
+    tasks.push(searchAnimeTosho(q, episode));
+
+    const settled = await Promise.allSettled(tasks);
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        for (const item of res.value) {
+          if (!matchesRequestedEpisode(item, season, episode)) continue;
+          if (seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          combined.push({ ...item, isAi: isAiGeneratedSub(item) });
+        }
+      } else {
+        errors.push(res.reason?.message || 'Error de proveedor');
+      }
+    }
+
+    // Stop early if we already found exact human matches on the primary title
+    const hasExactHuman = combined.some(
+      (x) => !x.isAi && (!episode || Number(x.episode) === Number(episode))
+    );
+    if (hasExactHuman) break;
+  }
+
+  // Rank: human > AI, exact episode match > season pack, .ass > .srt, downloads
+  combined.sort((a, b) => {
+    if (a.isAi !== b.isAi) return a.isAi ? 1 : -1;
+
+    const aEpMatch = episode && Number(a.episode) === Number(episode) ? 1 : 0;
+    const bEpMatch = episode && Number(b.episode) === Number(episode) ? 1 : 0;
+    if (bEpMatch !== aEpMatch) return bEpMatch - aEpMatch;
+
+    const aAss = /\.ass$/i.test(a.name) ? 1 : 0;
+    const bAss = /\.ass$/i.test(b.name) ? 1 : 0;
+    if (bAss !== aAss) return bAss - aAss;
+
+    return (b.downloads || 0) - (a.downloads || 0);
+  });
+
+  return {
+    ok: true,
+    subtitles: combined.slice(0, 25),
+    triedRomaji: romajiTitle,
+    warnings: errors
+  };
+}
+
+async function searchAnimeTosho(query, episode) {
+  const q = episode ? `${query} ${String(episode).padStart(2, '0')}` : query;
+  const resp = await fetch(`https://feed.animetosho.org/json?q=${encodeURIComponent(q)}&only_tor=1`);
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  if (!Array.isArray(data)) return [];
+
+  const out = [];
+  for (const entry of data.slice(0, 12)) {
+    const title = entry.title || '';
+    // Keep entries that explicitly mention Spanish/Multi-sub and have an AnimeTosho entry link
+    const isSpanish = /\b(spa|esp|spanish|español|latino|castellano|multi[\s._-]?sub)\b/i.test(title);
+    if (!isSpanish) continue;
+    if (!entry.link) continue;
+
+    // Extract optional episode number from release title
+    const epMatch = title.match(/(?:-\s*|E|Ep\.?\s*)(\d{1,3})\b/i);
+    const parsedEp = epMatch ? Number(epMatch[1]) : null;
+    if (episode && parsedEp && parsedEp !== Number(episode)) continue;
+
+    // Direct subtitle attachment URL when exposed by AnimeTosho
+    const subUrl = entry.nzb_url ? null : null;
+    if (!subUrl && !entry.attachments) continue;
+    for (const att of entry.attachments || []) {
+      if (att?.url && /\.(ass|srt|vtt|xz|gz|zip)$/i.test(att.url)) {
+        out.push({
+          provider: 'animetosho',
+          id: `at:${att.url}`,
+          name: title,
+          author: title.match(/^\[([^\]]+)\]/)?.[1] || 'AnimeTosho',
+          season: null,
+          episode: parsedEp,
+          language: 'ES',
+          downloads: Number(entry.seeders || 0),
+          url: att.url
+        });
+      }
+    }
+  }
+  return out;
+}
+
+async function searchSubDL(apiKey, query, season, episode) {
+  const attempt = async (s, e) => {
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      film_name: query,
+      type: 'tv',
+      languages: 'ES'
+    });
+    if (s) params.set('season_number', String(s));
+    if (e) params.set('episode_number', String(e));
+
+    const resp = await fetch(`https://api.subdl.com/api/v1/subtitles?${params.toString()}`);
+    if (!resp.ok) throw new Error(`SubDL HTTP ${resp.status}`);
+    const data = await resp.json();
+    return data.status && Array.isArray(data.subtitles) ? data.subtitles : [];
+  };
+
+  let raw = await attempt(season, episode);
+  // Fallback to season-level search (for season packs), but NEVER drop season when season was requested
+  if (raw.length === 0 && episode) {
+    raw = await attempt(season, null);
+  }
+
+  return raw.slice(0, 15).map((s) => ({
+    provider: 'subdl',
+    id: `subdl:${s.url}`,
+    name: s.release_name || s.name || 'Subtítulo ES',
+    author: s.author || '',
+    season: s.season || null,
+    episode: s.episode || null,
+    language: s.language || 'ES',
+    downloads: Number(s.downloads || 0),
+    url: s.url && s.url.startsWith('http') ? s.url : `https://dl.subdl.com${s.url}`
+  }));
+}
+
+async function searchOpenSubtitles(apiKey, query, season, episode) {
+  const params = new URLSearchParams({
+    query,
+    languages: 'es,es-mx'
+  });
+  if (season) params.set('season_number', String(season));
+  if (episode) params.set('episode_number', String(episode));
+
+  const resp = await fetch(`https://api.opensubtitles.com/api/v1/subtitles?${params.toString()}`, {
+    headers: {
+      'Api-Key': apiKey,
+      'User-Agent': 'CrunchyrollPlus v1.2',
+      Accept: 'application/json'
+    }
+  });
+  if (!resp.ok) throw new Error(`OpenSubtitles HTTP ${resp.status}`);
+  const data = await resp.json();
+
+  const out = [];
+  for (const entry of (data.data || []).slice(0, 15)) {
+    const attrs = entry.attributes || {};
+    const file = (attrs.files || [])[0];
+    if (!file?.file_id) continue;
+    out.push({
+      provider: 'opensubtitles',
+      id: `os:${file.file_id}`,
+      fileId: file.file_id,
+      name: file.file_name || attrs.release || 'Subtítulo ES',
+      author: attrs.uploader?.name || '',
+      season: attrs.feature_details?.season_number || null,
+      episode: attrs.feature_details?.episode_number || null,
+      language: attrs.language || 'es',
+      downloads: Number(attrs.download_count || 0),
+      url: null
+    });
+  }
+  return out;
+}
+
+async function handleDownloadFansub(item) {
+  if (!item) throw new Error('Elemento inválido');
+  const cacheKey = item.id || item.url || `os:${item.fileId}`;
+  const cached = lruGet(cacheKey);
+  if (cached) return { ok: true, ...cached, fromCache: true };
+
+  let downloadUrl = item.url;
+
+  if (item.provider === 'opensubtitles' && item.fileId) {
+    const { settings } = await handleGetSettings();
+    const osKey = (settings.openSubtitlesApiKey || '').trim();
+    if (!osKey) throw new Error('Falta clave de OpenSubtitles');
+
+    const dlResp = await fetch('https://api.opensubtitles.com/api/v1/download', {
+      method: 'POST',
+      headers: {
+        'Api-Key': osKey,
+        'User-Agent': 'CrunchyrollPlus v1.2',
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({ file_id: item.fileId })
+    });
+    if (!dlResp.ok) throw new Error(`OpenSubtitles descarga HTTP ${dlResp.status}`);
+    const dlData = await dlResp.json();
+    downloadUrl = dlData.link;
+  }
+
+  const safeDownloadUrl = assertHttpsUrl(downloadUrl);
+
+  const resp = await fetch(safeDownloadUrl);
+  if (!resp.ok) throw new Error(`Descarga fallida (HTTP ${resp.status})`);
+  const buf = new Uint8Array(await resp.arrayBuffer());
+
+  let result;
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+    const extracted = await extractSubtitleFromZip(buf);
+    if (!extracted) throw new Error('El ZIP no contenía un subtítulo .ass, .srt o .vtt');
+    result = extracted;
+  } else {
+    const text = new TextDecoder('utf-8').decode(buf);
+    const isAss = /\.(ass|ssa)$/i.test(item.name || downloadUrl);
+    result = {
+      filename: item.name || (isAss ? 'fansub.ass' : 'fansub.srt'),
+      format: isAss ? 'ass' : 'vtt',
+      text
+    };
+  }
+
+  lruSet(cacheKey, result);
+  return { ok: true, ...result };
+}
+
+async function extractSubtitleFromZip(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const cdEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  const candidates = [];
+  const decoder = new TextDecoder('utf-8');
+
+  for (let i = 0; i < cdEntries; i++) {
+    if (cdOffset + 46 > bytes.length || view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+    const name = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.ass') || lower.endsWith('.ssa') || lower.endsWith('.srt') || lower.endsWith('.vtt')) {
+      candidates.push({ name, lower, method, compSize, localHeaderOffset });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (b.lower.endsWith('.ass') ? 1 : 0) - (a.lower.endsWith('.ass') ? 1 : 0));
+  const target = candidates[0];
+
+  const lh = target.localHeaderOffset;
+  const lhNameLen = view.getUint16(lh + 26, true);
+  const lhExtraLen = view.getUint16(lh + 28, true);
+  const dataStart = lh + 30 + lhNameLen + lhExtraLen;
+  const compressed = bytes.subarray(dataStart, dataStart + target.compSize);
+
+  let rawBytes;
+  if (target.method === 0) {
+    rawBytes = compressed;
+  } else if (target.method === 8) {
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(compressed);
+    writer.close();
+    const outBuf = await new Response(ds.readable).arrayBuffer();
+    rawBytes = new Uint8Array(outBuf);
+  } else {
+    throw new Error(`Compresión ZIP no soportada (${target.method})`);
+  }
+
+  const text = new TextDecoder('utf-8').decode(rawBytes);
+  const format = target.lower.endsWith('.ass') || target.lower.endsWith('.ssa') ? 'ass' : 'vtt';
+  return { filename: target.name.split('/').pop(), format, text };
+}
+
+// --- Translation ---
+
+async function handleTranslateBatch(texts, sourceLang, targetLang) {
+  if (!Array.isArray(texts) || texts.length === 0) {
+    return { ok: true, translations: [] };
+  }
+
+  const { settings } = await handleGetSettings();
+  const results = new Array(texts.length);
+  const toTranslate = [];
+  const toTranslateIndices = [];
+
+  for (let i = 0; i < texts.length; i++) {
+    const raw = (texts[i] || '').trim();
+    if (!raw) {
+      results[i] = '';
+      continue;
+    }
+    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${raw}`;
+    if (translationCache.has(cacheKey)) {
+      results[i] = translationCache.get(cacheKey);
+    } else {
+      toTranslate.push(raw);
+      toTranslateIndices.push(i);
+    }
+  }
+
+  if (toTranslate.length === 0) {
+    return { ok: true, translations: results };
+  }
+
+  let translated = [];
+  if (settings.translatorEngine === 'deepl' && settings.deeplApiKey && settings.deeplApiKey.trim()) {
+    try {
+      translated = await translateWithDeepL(toTranslate, targetLang, settings.deeplApiKey.trim());
+    } catch (err) {
+      console.warn('[Crunchyroll+] DeepL falló, usando Google Translate como respaldo:', err);
+      translated = await translateWithGoogle(toTranslate, sourceLang, targetLang);
+    }
+  } else {
+    translated = await translateWithGoogle(toTranslate, sourceLang, targetLang);
+  }
+
+  for (let j = 0; j < toTranslateIndices.length; j++) {
+    const idx = toTranslateIndices[j];
+    const value = translated[j] || toTranslate[j];
+    results[idx] = value;
+    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${toTranslate[j]}`;
+    translationCache.set(cacheKey, value);
+    if (translationCache.size > 4000) {
+      const firstKey = translationCache.keys().next().value;
+      translationCache.delete(firstKey);
+    }
+  }
+
+  return { ok: true, translations: results };
+}
+
+async function translateWithGoogle(texts, sourceLang, targetLang) {
+  const SEP = '\n⟦CRSEP⟧\n';
+  const joined = texts.join(SEP);
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+    sourceLang
+  )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(joined)}`;
+
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`Google Translate HTTP ${resp.status}`);
+  const data = await resp.json();
+
+  const fullTranslated = (data[0] || []).map((seg) => seg[0] || '').join('');
+  const parts = fullTranslated.split(/\s*⟦\s*CRSEP\s*⟧\s*/g);
+
+  if (parts.length === texts.length) {
+    return parts.map((p) => p.trim());
+  }
+
+  const individual = [];
+  for (const t of texts) {
+    const singleUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sourceLang
+    )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(t)}`;
+    const r = await fetch(singleUrl);
+    if (!r.ok) {
+      individual.push(t);
+      continue;
+    }
+    const d = await r.json();
+    individual.push((d[0] || []).map((s) => s[0] || '').join('').trim());
+  }
+  return individual;
+}
+
+async function translateWithDeepL(texts, targetLang, apiKey) {
+  const isFree = apiKey.endsWith(':fx');
+  const endpoint = isFree
+    ? 'https://api-free.deepl.com/v2/translate'
+    : 'https://api.deepl.com/v2/translate';
+
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `DeepL-Auth-Key ${apiKey}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      text: texts,
+      target_lang: targetLang.toUpperCase()
+    })
+  });
+
+  if (!resp.ok) throw new Error(`DeepL HTTP ${resp.status}`);
+  const data = await resp.json();
+  return (data.translations || []).map((item) => item.text);
+}
+
+// --- AniList Rating Lookup with GraphQL Alias Batching (up to 10 titles / request) & 7-day Cache ---
+
+const RATING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let lastAniListCall = 0;
+const aniListQueue = [];
+let aniListFlushTimer = null;
+
+function normalizeTitle(title) {
+  return (title || '')
+    .toLowerCase()
+    .replace(/\((dub|sub|spanish|español|season\s*\d+)\)/gi, '')
+    .replace(/[^a-z0-9\u00c0-\u024f\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function enqueueAniListLookup(rawTitle, norm) {
+  return new Promise((resolve) => {
+    aniListQueue.push({ rawTitle, norm, resolve });
+    if (aniListQueue.length >= 10) {
+      clearTimeout(aniListFlushTimer);
+      aniListFlushTimer = null;
+      flushAniListBatch();
+    } else if (!aniListFlushTimer) {
+      aniListFlushTimer = setTimeout(() => {
+        aniListFlushTimer = null;
+        flushAniListBatch();
+      }, 120);
+    }
+  });
+}
+
+async function flushAniListBatch() {
+  if (aniListQueue.length === 0) return;
+  const batch = aniListQueue.splice(0, 10);
+
+  // Respect AniList rate limits (~750ms between batch requests)
+  const now = Date.now();
+  const wait = Math.max(0, 750 - (now - lastAniListCall));
+  lastAniListCall = now + wait;
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+
+  const varDefs = batch.map((_, i) => `$q${i}: String`).join(', ');
+  const fields = batch
+    .map(
+      (_, i) =>
+        `m${i}: Media(search: $q${i}, type: ANIME, sort: SEARCH_MATCH) { id averageScore meanScore popularity siteUrl title { romaji english } }`
+    )
+    .join('\n');
+  const variables = {};
+  batch.forEach((item, i) => {
+    variables[`q${i}`] = item.rawTitle;
+  });
+
+  try {
+    const resp = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query: `query (${varDefs}) {\n${fields}\n}`, variables })
+    });
+
+    const json = resp.ok ? await resp.json() : null;
+    const toPersist = {};
+
+    batch.forEach((item, i) => {
+      const media = json?.data?.[`m${i}`];
+      let data = null;
+      if (media) {
+        const score100 = media.averageScore || media.meanScore || null;
+        data = {
+          score: score100 ? Number((score100 / 10).toFixed(1)) : null,
+          popularity: media.popularity || 0,
+          siteUrl: media.siteUrl || null,
+          romaji: media.title?.romaji || null,
+          english: media.title?.english || null
+        };
+        ratingCache.set(item.norm, data);
+        toPersist[`rating:${item.norm}`] = { ts: Date.now(), data };
+      }
+      pendingRatingRequests.delete(item.norm);
+      item.resolve(data);
+    });
+
+    if (Object.keys(toPersist).length > 0) {
+      await chrome.storage.local.set(toPersist);
+    }
+  } catch {
+    for (const item of batch) {
+      pendingRatingRequests.delete(item.norm);
+      item.resolve(null);
+    }
+  }
+
+  if (aniListQueue.length > 0) {
+    flushAniListBatch();
+  }
+}
+
+async function handleGetAnimeRating(rawTitle) {
+  const norm = normalizeTitle(rawTitle);
+  if (!norm) return { ok: true, rating: null };
+
+  if (ratingCache.has(norm)) {
+    return { ok: true, rating: ratingCache.get(norm) };
+  }
+
+  const storageKey = `rating:${norm}`;
+  const stored = await chrome.storage.local.get(storageKey);
+  if (stored[storageKey] && Date.now() - stored[storageKey].ts < RATING_TTL_MS) {
+    ratingCache.set(norm, stored[storageKey].data);
+    return { ok: true, rating: stored[storageKey].data };
+  }
+
+  if (pendingRatingRequests.has(norm)) {
+    const data = await pendingRatingRequests.get(norm);
+    return { ok: true, rating: data };
+  }
+
+  const promise = enqueueAniListLookup(rawTitle, norm);
+  pendingRatingRequests.set(norm, promise);
+  const data = await promise;
+  return { ok: true, rating: data };
+}

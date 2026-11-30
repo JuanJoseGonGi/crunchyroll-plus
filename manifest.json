@@ -1,0 +1,78 @@
+{
+  "manifest_version": 3,
+  "name": "Crunchyroll+ (Fansubs Auto-Sync, Subtítulos ES, Filtros y Limpieza)",
+  "version": "1.2.0",
+  "description": "Descarga y auto-sincroniza fansubs (SubDL/OpenSubtitles), traduce subtítulos al español al vuelo, filtra por valoración y limpia el historial.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.crunchyroll.com/*",
+    "https://translate.googleapis.com/*",
+    "https://api-free.deepl.com/*",
+    "https://api.deepl.com/*",
+    "https://graphql.anilist.co/*",
+    "https://api.subdl.com/*",
+    "https://dl.subdl.com/*",
+    "https://api.opensubtitles.com/*",
+    "https://feed.animetosho.org/*",
+    "https://animetosho.org/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Crunchyroll+",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.crunchyroll.com/*"],
+      "js": ["src/injected-hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.crunchyroll.com/*"],
+      "js": ["src/content-catalog.js"],
+      "css": ["src/styles/catalog.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.crunchyroll.com/*"],
+      "js": [
+        "src/sub-sync.js",
+        "vendor/libass/subtitles-octopus.js",
+        "src/libass-renderer.js",
+        "src/content-player.js"
+      ],
+      "css": ["src/styles/player.css"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/libass/subtitles-octopus.js",
+        "vendor/libass/subtitles-octopus-worker.js",
+        "vendor/libass/subtitles-octopus-worker.wasm",
+        "vendor/libass/default.woff2"
+      ],
+      "matches": ["https://*.crunchyroll.com/*"]
+    }
+  ]
+}

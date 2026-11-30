@@ -1,0 +1,308 @@
+/* Crunchyroll+ Catalog Filter Bar, Rating Badges & Hide Button */
+
+.crplus-card-hidden {
+  display: none !important;
+}
+
+.crplus-badge-wrap {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.crplus-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.crplus-score-high {
+  background: rgba(21, 128, 61, 0.96);
+  color: #ffffff;
+}
+
+.crplus-score-mid {
+  background: rgba(244, 117, 33, 0.94);
+  color: #141519;
+}
+
+.crplus-score-low {
+  background: rgba(55, 65, 81, 0.94);
+  color: #f9fafb;
+}
+
+.crplus-sub-es {
+  background: rgba(37, 99, 235, 0.94);
+  color: #ffffff;
+}
+
+.crplus-sub-no-es {
+  background: rgba(20, 21, 25, 0.92);
+  color: #fde68a;
+  border: 1px solid rgba(253, 230, 138, 0.45);
+}
+
+.crplus-drop-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 16;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(20, 21, 25, 0.88);
+  color: #f3f4f6;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+*:hover > .crplus-drop-btn,
+*:focus-within > .crplus-drop-btn,
+.crplus-drop-btn:focus-visible,
+.crplus-drop-btn:hover {
+  opacity: 1;
+}
+
+.crplus-drop-btn:hover {
+  background: #b91c1c;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+/* Floating Filter Pill & Panel (compact 1-line pill by default) */
+#crplus-filter-bar {
+  display: none;
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 99990;
+  color: #f3f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+}
+
+#crplus-filter-bar.crplus-ready {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.crplus-fb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(20, 21, 25, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #f3f4f6;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.crplus-fb-pill:hover {
+  background: #222530;
+}
+
+#crplus-filter-bar.has-active-filters .crplus-fb-pill {
+  border-color: #f47521;
+  color: #ff944d;
+}
+
+#crplus-filter-bar:not(.collapsed) .crplus-fb-pill {
+  display: none;
+}
+
+.crplus-fb-chevron {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.crplus-fb-panel {
+  width: 244px;
+  border-radius: 10px;
+  background: rgba(20, 21, 25, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.crplus-fb-panel[hidden] {
+  display: none;
+}
+
+.crplus-fb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+
+.crplus-fb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.crplus-fb-reset {
+  background: transparent;
+  border: none;
+  color: #ff944d;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.crplus-fb-reset:hover {
+  text-decoration: underline;
+}
+
+.crplus-fb-reset[hidden] {
+  display: none;
+}
+
+.crplus-fb-icon-btn {
+  background: transparent;
+  border: none;
+  color: #e5e7eb;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.crplus-fb-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.crplus-fb-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.crplus-fb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #e5e7eb;
+  font-variant-numeric: tabular-nums;
+}
+
+.crplus-fb-field input[type="range"] {
+  accent-color: #f47521;
+  width: 100%;
+  cursor: pointer;
+}
+
+.crplus-fb-field select {
+  background: #23252d;
+  color: #f9fafb;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.crplus-fb-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: #f3f4f6;
+  user-select: none;
+}
+
+.crplus-fb-check input {
+  accent-color: #f47521;
+  cursor: pointer;
+}
+
+/* Toast Notification */
+#crplus-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #1c1e26;
+  border: 1px solid rgba(244, 117, 33, 0.55);
+  color: #f9fafb;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#crplus-toast.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.crplus-toast-undo {
+  background: #f47521;
+  color: #141519;
+  border: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.crplus-toast-undo:hover {
+  background: #ff8737;
+}
+
+#crplus-filter-bar :focus-visible,
+.crplus-drop-btn:focus-visible,
+#crplus-toast :focus-visible {
+  outline: 2px solid #ff944d;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crplus-drop-btn,
+  #crplus-toast {
+    transition: none;
+  }
+}

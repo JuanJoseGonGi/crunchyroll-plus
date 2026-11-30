@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crunchyroll+</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <h1>Crunchyroll<strong>+</strong></h1>
+    <div class="header-meta">
+      <span id="activeProfileBadge" class="version" hidden></span>
+      <span id="saveStatus" class="save-badge" role="status" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Secciones">
+    <button class="tab active" role="tab" aria-selected="true" aria-controls="tab-subs" id="btn-tab-subs" data-tab="subs">Subtítulos</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-filters" id="btn-tab-filters" data-tab="filters">Filtros</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="tab-dropped" id="btn-tab-dropped" data-tab="dropped">
+      Ocultos <span id="dropped-count" class="pill">0</span>
+    </button>
+  </nav>
+
+  <main class="content">
+    <section id="tab-subs" class="panel active" role="tabpanel" aria-labelledby="btn-tab-subs">
+      <label class="toggle-row">
+        <span class="label-title">Auto-sincronizar fansubs</span>
+        <input type="checkbox" id="autoSyncWithOfficial" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Recordar fansub por serie</span>
+        <input type="checkbox" id="autoLoadPreferredFansub" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Traducir si falta español</span>
+        <input type="checkbox" id="autoTranslateWhenNoEs" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Ocultar subtítulos nativos</span>
+        <input type="checkbox" id="hideNativeSubsWhenActive" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Subtítulos duales (ES + EN)</span>
+        <input type="checkbox" id="dualSubtitles" />
+      </label>
+
+      <div class="field">
+        <label for="subdlApiKey">API Key SubDL (<a href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer">obtener</a>)</label>
+        <input type="password" id="subdlApiKey" placeholder="Opcional" />
+      </div>
+
+      <div class="field">
+        <label for="openSubtitlesApiKey">API Key OpenSubtitles (<a href="https://www.opensubtitles.com/consumers" target="_blank" rel="noopener noreferrer">obtener</a>)</label>
+        <input type="password" id="openSubtitlesApiKey" placeholder="Opcional" />
+      </div>
+
+      <div class="field">
+        <label for="communityApiUrl">Servidor comunitario</label>
+        <input type="url" id="communityApiUrl" placeholder="https://tu-worker.workers.dev" />
+      </div>
+
+      <div class="field">
+        <label for="translatorEngine">Traductor</label>
+        <select id="translatorEngine">
+          <option value="google">Google Translate</option>
+          <option value="deepl">DeepL API</option>
+        </select>
+      </div>
+
+      <div class="field" id="deeplKeyGroup" hidden>
+        <label for="deeplApiKey">API Key DeepL</label>
+        <input type="password" id="deeplApiKey" placeholder="xxxxxxxx-xxxx-xxxx-xxxx:fx" />
+      </div>
+
+      <div class="field">
+        <label for="subtitleFontSize">Tamaño: <strong id="fontSizeVal" class="tabular">22px</strong></label>
+        <input type="range" id="subtitleFontSize" min="14" max="36" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="subtitleBgOpacity">Fondo: <strong id="bgOpacityVal" class="tabular">72%</strong></label>
+        <input type="range" id="subtitleBgOpacity" min="0" max="1" step="0.05" />
+      </div>
+    </section>
+
+    <section id="tab-filters" class="panel" role="tabpanel" aria-labelledby="btn-tab-filters">
+      <label class="toggle-row">
+        <span class="label-title">Botón de filtros en catálogo</span>
+        <input type="checkbox" id="showFilterBar" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Notas comunitarias (AniList)</span>
+        <input type="checkbox" id="showRatingBadges" />
+      </label>
+
+      <label class="toggle-row">
+        <span class="label-title">Ocultar descartados</span>
+        <input type="checkbox" id="hideDroppedInCatalog" />
+      </label>
+
+      <div class="field">
+        <label for="defaultMinRating">Nota mínima inicial: <strong id="minRatingVal" class="tabular">0.0</strong> ★</label>
+        <input type="range" id="defaultMinRating" min="0" max="9.5" step="0.5" />
+      </div>
+    </section>
+
+    <section id="tab-dropped" class="panel" role="tabpanel" aria-labelledby="btn-tab-dropped">
+      <label class="toggle-row">
+        <span class="label-title">Borrar también del historial</span>
+        <input type="checkbox" id="syncDeleteWithCrunchyroll" />
+      </label>
+
+      <div class="dropped-toolbar">
+        <input type="search" id="droppedSearch" placeholder="Filtrar lista..." aria-label="Filtrar animes ocultos" />
+        <button id="clearAllDropped" type="button" class="btn-danger-outline">Limpiar</button>
+      </div>
+
+      <ul id="droppedList" class="dropped-list"></ul>
+      <p id="droppedEmpty" class="empty-state" hidden>Sin animes ocultos en este perfil.</p>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

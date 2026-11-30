@@ -1,0 +1,209 @@
+// Crunchyroll+ Popup Logic
+
+const tabs = document.querySelectorAll('.tab');
+const panels = document.querySelectorAll('.panel');
+const saveStatusEl = document.getElementById('saveStatus');
+
+let currentSettings = {};
+let droppedAnime = {};
+let confirmClearTimer = null;
+
+// Accessible tab switching
+tabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    tabs.forEach((t) => {
+      t.classList.remove('active');
+      t.setAttribute('aria-selected', 'false');
+    });
+    panels.forEach((p) => p.classList.remove('active'));
+    tab.classList.add('active');
+    tab.setAttribute('aria-selected', 'true');
+    document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
+  });
+});
+
+async function init() {
+  const [settingsResp, droppedResp] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }),
+    chrome.runtime.sendMessage({ type: 'GET_DROPPED_ANIME' })
+  ]);
+
+  if (settingsResp?.ok) {
+    currentSettings = settingsResp.settings;
+    bindSettingsToUI();
+  }
+  if (droppedResp?.ok) {
+    droppedAnime = droppedResp.droppedAnime || {};
+    const badge = document.getElementById('activeProfileBadge');
+    if (badge && droppedResp.activeProfile?.name) {
+      badge.textContent = droppedResp.activeProfile.name;
+      badge.hidden = false;
+    }
+    renderDroppedList();
+  }
+}
+
+function bindSettingsToUI() {
+  const checkboxes = [
+    'autoSyncWithOfficial',
+    'autoLoadPreferredFansub',
+    'autoTranslateWhenNoEs',
+    'hideNativeSubsWhenActive',
+    'dualSubtitles',
+    'showFilterBar',
+    'showRatingBadges',
+    'hideDroppedInCatalog',
+    'syncDeleteWithCrunchyroll'
+  ];
+
+  for (const id of checkboxes) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.checked = Boolean(currentSettings[id]);
+    el.addEventListener('change', () => savePartial({ [id]: el.checked }));
+  }
+
+  for (const fieldId of ['subdlApiKey', 'openSubtitlesApiKey', 'communityApiUrl']) {
+    const el = document.getElementById(fieldId);
+    if (!el) continue;
+    el.value = currentSettings[fieldId] || '';
+    el.addEventListener('change', () => {
+      savePartial({ [fieldId]: el.value.trim() });
+    });
+  }
+
+  const engineEl = document.getElementById('translatorEngine');
+  const deeplGroup = document.getElementById('deeplKeyGroup');
+  const deeplKeyEl = document.getElementById('deeplApiKey');
+
+  engineEl.value = currentSettings.translatorEngine || 'google';
+  deeplKeyEl.value = currentSettings.deeplApiKey || '';
+  deeplGroup.hidden = engineEl.value !== 'deepl';
+
+  engineEl.addEventListener('change', () => {
+    deeplGroup.hidden = engineEl.value !== 'deepl';
+    savePartial({ translatorEngine: engineEl.value });
+  });
+
+  deeplKeyEl.addEventListener('change', () => {
+    savePartial({ deeplApiKey: deeplKeyEl.value.trim() });
+  });
+
+  const fontSizeEl = document.getElementById('subtitleFontSize');
+  const fontSizeVal = document.getElementById('fontSizeVal');
+  fontSizeEl.value = currentSettings.subtitleFontSize || 22;
+  fontSizeVal.textContent = `${fontSizeEl.value}px`;
+  fontSizeEl.addEventListener('input', () => {
+    fontSizeVal.textContent = `${fontSizeEl.value}px`;
+    savePartial({ subtitleFontSize: Number(fontSizeEl.value) });
+  });
+
+  const bgOpEl = document.getElementById('subtitleBgOpacity');
+  const bgOpVal = document.getElementById('bgOpacityVal');
+  bgOpEl.value = currentSettings.subtitleBgOpacity ?? 0.72;
+  bgOpVal.textContent = `${Math.round(Number(bgOpEl.value) * 100)}%`;
+  bgOpEl.addEventListener('input', () => {
+    bgOpVal.textContent = `${Math.round(Number(bgOpEl.value) * 100)}%`;
+    savePartial({ subtitleBgOpacity: Number(bgOpEl.value) });
+  });
+
+  const minRatingEl = document.getElementById('defaultMinRating');
+  const minRatingVal = document.getElementById('minRatingVal');
+  minRatingEl.value = currentSettings.defaultMinRating || 0;
+  minRatingVal.textContent = Number(minRatingEl.value).toFixed(1);
+  minRatingEl.addEventListener('input', () => {
+    minRatingVal.textContent = Number(minRatingEl.value).toFixed(1);
+    savePartial({ defaultMinRating: Number(minRatingEl.value) });
+  });
+}
+
+async function savePartial(partial) {
+  currentSettings = { ...currentSettings, ...partial };
+  const resp = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: partial });
+  if (resp?.ok) {
+    saveStatusEl.textContent = 'Guardado';
+    setTimeout(() => {
+      saveStatusEl.textContent = '';
+    }, 1200);
+  } else {
+    saveStatusEl.textContent = 'Error';
+  }
+}
+
+// --- Dropped Anime List ---
+const droppedListEl = document.getElementById('droppedList');
+const droppedEmptyEl = document.getElementById('droppedEmpty');
+const droppedCountEl = document.getElementById('dropped-count');
+const droppedSearchEl = document.getElementById('droppedSearch');
+const clearAllBtn = document.getElementById('clearAllDropped');
+
+droppedSearchEl.addEventListener('input', renderDroppedList);
+
+// Two-step confirmation for destructive Clear All action
+clearAllBtn.addEventListener('click', async () => {
+  if (Object.keys(droppedAnime).length === 0) return;
+
+  if (!clearAllBtn.classList.contains('confirming')) {
+    clearAllBtn.classList.add('confirming');
+    clearAllBtn.textContent = '¿Confirmar?';
+    clearTimeout(confirmClearTimer);
+    confirmClearTimer = setTimeout(() => {
+      clearAllBtn.classList.remove('confirming');
+      clearAllBtn.textContent = 'Limpiar';
+    }, 3500);
+    return;
+  }
+
+  clearTimeout(confirmClearTimer);
+  clearAllBtn.classList.remove('confirming');
+  clearAllBtn.textContent = 'Limpiar';
+  await chrome.runtime.sendMessage({ type: 'CLEAR_DROPPED_ANIME' });
+  droppedAnime = {};
+  renderDroppedList();
+  saveStatusEl.textContent = 'Lista de ocultos vaciada para este perfil';
+});
+
+function renderDroppedList() {
+  const query = (droppedSearchEl.value || '').trim().toLowerCase();
+  const entries = Object.values(droppedAnime).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+
+  droppedCountEl.textContent = String(entries.length);
+  clearAllBtn.disabled = entries.length === 0;
+
+  const filtered = query
+    ? entries.filter((item) => (item.title || '').toLowerCase().includes(query))
+    : entries;
+
+  droppedListEl.innerHTML = '';
+  droppedEmptyEl.hidden = entries.length > 0;
+
+  for (const item of filtered) {
+    const li = document.createElement('li');
+    li.className = 'dropped-item';
+    li.innerHTML = `
+      <span class="dropped-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>
+      <button class="btn-restore" type="button">Restaurar</button>
+    `;
+    li.querySelector('.btn-restore').addEventListener('click', async () => {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'REMOVE_DROPPED_ANIME',
+        key: item.key
+      });
+      if (resp?.ok) {
+        droppedAnime = resp.droppedAnime || {};
+        renderDroppedList();
+      }
+    });
+    droppedListEl.appendChild(li);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+init();

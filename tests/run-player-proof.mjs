@@ -1,0 +1,431 @@
+// Real Chromium (CDP) TDD proof harness for Crunchyroll+ Katamari/Bitmovin Player integration
+// Uses the real DOM structure of #player-container, Bitmovin subtitle overlay, and Katamari controls.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+const PLAYER_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>The Devil is a Part-Timer! The Devil Arrives in Sasazuka - Watch on Crunchyroll</title>
+  <link rel="stylesheet" href="/src/styles/player.css" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "TVEpisode",
+      "episodeNumber": 1,
+      "partOfSeason": { "@type": "TVSeason", "name": "The Devil is a Part-Timer!", "seasonNumber": 1 },
+      "partOfSeries": { "@type": "TVSeries", "name": "The Devil is a Part-Timer!" }
+    }
+  </script>
+  <style>
+    body { margin: 0; background: #000; color: #fff; font-family: sans-serif; }
+    #player-container { position: relative; width: 960px; height: 540px; margin: 20px auto; background: #111; }
+    .bitmovinplayer-container { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .bitmovinplayer-container video { width: 100%; height: 100%; display: block; }
+    .kat-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none; }
+    [data-testid="bottom-controls-autohide"] { pointer-events: auto; padding: 20px 24px 12px; background: linear-gradient(transparent, rgba(0,0,0,0.8)); }
+    [data-testid="timeline-controls-container"] { height: 44px; display: flex; align-items: center; }
+    .timeline-bar { width: 100%; height: 4px; background: #555; }
+    .controls-row { height: 44px; display: flex; align-items: center; justify-content: flex-end; }
+    [data-testid="bottom-right-controls-stack"] { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+    .kat-btn-wrap { position: relative; }
+    .kat-btn { width: 44px; height: 44px; border-radius: 999px; border: 4px solid transparent; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-weight: 700; }
+  </style>
+  <script>
+    window.__CRPLUS_REPORTED_EPISODE__ = null;
+    window.chrome = {
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        onChanged: { addListener: () => {} }
+      },
+      runtime: {
+        getURL: (p) => new URL('/' + String(p || '').replace(/^[/]+/, ''), location.origin).href,
+        sendMessage: (msg, cb) => {
+          let resp = { ok: true };
+          if (msg.type === 'GET_SETTINGS') {
+            resp = {
+              ok: true,
+              settings: {
+                autoTranslateWhenNoEs: false,
+                autoLoadPreferredFansub: false,
+                autoSyncWithOfficial: true,
+                dualSubtitles: false,
+                hideNativeSubsWhenActive: true,
+                subtitleFontSize: 22,
+                subtitleBgOpacity: 0.72
+              }
+            };
+          } else if (msg.type === 'GET_CURRENT_EPISODE') {
+            resp = { ok: true, episodeInfo: window.__CRPLUS_REPORTED_EPISODE__ };
+          } else if (msg.type === 'REPORT_CURRENT_EPISODE') {
+            window.__CRPLUS_REPORTED_EPISODE__ = msg.episodeInfo;
+            resp = { ok: true };
+          }
+          if (cb) cb(resp);
+          return Promise.resolve(resp);
+        }
+      }
+    };
+  </script>
+</head>
+<body>
+  <div id="player-container" class="player-container" aria-label="Video Player">
+    <div class="bitmovinplayer-container aspect-16x9">
+      <video id="bitmovinplayer-video-null"></video>
+      <div class="bitmovinplayer-poster"></div>
+      <div id="bitmovin-native-subs" style="position: absolute; top: 0px; left: 0px; width: 100%; height: 100%; pointer-events: none;">
+        <div><ul style="position: absolute; bottom: 0px; width: 100%; font-family: Lato, sans-serif;"><li>Native Bitmovin Sub</li></ul></div>
+      </div>
+    </div>
+    <div class="kat-overlay">
+      <div data-testid="player-controls-root">
+        <div data-testid="bottom-controls-autohide" data-overlay-visible="true">
+          <div data-testid="timeline-controls-container">
+            <div class="timeline-bar"></div>
+          </div>
+          <div class="controls-row">
+            <div data-testid="bottom-right-controls-stack">
+              <div class="kat-btn-wrap"><button class="kat-btn" data-testid="next-episode-button">⏭</button></div>
+              <div class="kat-btn-wrap">
+                <button class="kat-btn" data-testid="track-selection-button" aria-expanded="false">CC</button>
+                <div id="native-cc-popover" hidden style="position:absolute;bottom:52px;right:0;width:240px;background:#23252b;border-radius:8px;">
+                  <div role="menu" aria-label="Subtitle and closed caption selection">
+                    <div role="separator"><span>Subtitles/CC</span></div>
+                    <div class="kat:overflow-y-auto">
+                      <div role="menuitemradio" aria-label="English" aria-checked="true" tabindex="0"><span>English</span></div>
+                      <div role="menuitemradio" aria-label="None" aria-checked="false" tabindex="0"><span>None</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="kat-btn-wrap"><button class="kat-btn" data-testid="playback-speed-button">1x</button></div>
+              <div class="kat-btn-wrap"><button class="kat-btn" data-testid="player-settings-menu-button">⚙</button></div>
+              <div class="kat-btn-wrap"><button class="kat-btn" data-testid="fullscreen-button">⛶</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="/src/sub-sync.js"></script>
+  <script src="/vendor/libass/subtitles-octopus.js"></script>
+  <script src="/src/libass-renderer.js"></script>
+  <script src="/src/content-player.js"></script>
+</body>
+</html>`;
+
+async function startServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/' || req.url.startsWith('/watch/')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(PLAYER_HTML);
+        return;
+      }
+      const filePath = path.join(ROOT, req.url.split('?')[0]);
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        const ext = path.extname(filePath);
+        const ctMap = {
+          '.css': 'text/css',
+          '.js': 'application/javascript',
+          '.wasm': 'application/wasm',
+          '.woff2': 'font/woff2'
+        };
+        const ct = ctMap[ext] || 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': ct });
+        res.end(fs.readFileSync(filePath));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not found');
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+async function runCdp(port) {
+  const debugPort = 9444 + Math.floor(Math.random() * 500);
+  const chrome = spawn(CHROME_BIN, [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-sandbox',
+    `--remote-debugging-port=${debugPort}`,
+    '--window-size=1280,900',
+    'about:blank'
+  ], { stdio: 'ignore' });
+
+  try {
+    let targetWs = null;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json();
+        const page = list.find((t) => t.type === 'page');
+        if (page?.webSocketDebuggerUrl) {
+          targetWs = page.webSocketDebuggerUrl;
+          break;
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!targetWs) throw new Error('Could not connect to Chrome CDP');
+
+    const ws = new WebSocket(targetWs);
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res, { once: true });
+      ws.addEventListener('error', rej, { once: true });
+    });
+
+    let nextId = 1;
+    const pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      }
+    });
+
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    const evalJs = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+      return r.result.value;
+    };
+
+    await send('Page.enable');
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/watch/G6X0503EY/the-devil-arrives-in-sasazuka` });
+    await new Promise((r) => setTimeout(r, 700));
+
+    const result = await evalJs(`(async () => {
+      // Wire native CC button to toggle the native Subtitles/CC menu popover
+      const ccBtnEl = document.querySelector('[data-testid="track-selection-button"]');
+      const nativePopover = document.getElementById('native-cc-popover');
+      ccBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        nativePopover.hidden = !nativePopover.hidden;
+        ccBtnEl.setAttribute('aria-expanded', String(!nativePopover.hidden));
+      });
+
+      const stack = document.querySelector('[data-testid="bottom-right-controls-stack"]');
+      const launcher = document.getElementById('crplus-launcher');
+      const menu = document.getElementById('crplus-menu');
+
+      // Expect NO redundant CC+ button in the native controls stack
+      const extraBtnInStack = Boolean(stack && launcher && stack.contains(launcher));
+
+      // Simulate Katamari player-controls-root click handler toggling play/pause on bubbled events
+      let playPauseToggles = 0;
+      const controlsRoot = document.querySelector('[data-testid="player-controls-root"]');
+      const playerContainer = document.getElementById('player-container');
+      const onPlayerToggle = () => { playPauseToggles++; };
+      controlsRoot.addEventListener('click', onPlayerToggle);
+      playerContainer.addEventListener('click', onPlayerToggle);
+
+      // Open native Subtitles/CC menu
+      ccBtnEl.click();
+      await new Promise(r => setTimeout(r, 200));
+      const injectedItems = document.querySelectorAll('#native-cc-popover [data-crplus-item]').length;
+      const fansubItem = document.querySelector('#native-cc-popover [data-crplus-item="fansub"]');
+
+      // Click "Fansub ES…" inside native Subtitles/CC menu -> opens compact fansub panel
+      if (fansubItem) fansubItem.click();
+      await new Promise(r => setTimeout(r, 150));
+      const menuOpened = !menu.hidden;
+      const fansubSection = document.getElementById('crplus-fansub-section');
+      const fansubSectionVisible = Boolean(fansubSection && !fansubSection.hidden);
+      const menuRect = menu.getBoundingClientRect();
+      const submitRect = document.getElementById('crplus-q-submit').getBoundingClientRect();
+      const submitOverflowsMenu = submitRect.right > menuRect.right - 4;
+      const prefilledTitle = document.getElementById('crplus-q-title').value;
+      const prefilledSeason = document.getElementById('crplus-q-season').value;
+      const prefilledEp = document.getElementById('crplus-q-ep').value;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const menuClosedByEsc = menu.hidden;
+
+      // Check Bitmovin native subs hiding
+      document.documentElement.classList.add('crplus-hide-native-subs');
+      const nativeSubVis = getComputedStyle(document.getElementById('bitmovin-native-subs')).visibility;
+
+      // --- TDD: Real libass WASM .ASS rendering + live offsetSec + .SRT DOM fallback ---
+      const video = document.querySelector('video');
+      let mockTime = 5.0;
+      Object.defineProperty(video, 'currentTime', {
+        configurable: true,
+        get: () => mockTime,
+        set: (v) => { mockTime = Number(v) || 0; }
+      });
+
+      const sampleAss = [
+        '[Script Info]',
+        'Title: Fansub Test',
+        'ScriptType: v4.00+',
+        'PlayResX: 1280',
+        'PlayResY: 720',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Default,Liberation Sans,52,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,30,30,36,1',
+        'Style: Sign,Liberation Sans,44,&H004D94FF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,8,20,20,24,1',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:02.00,0:00:10.00,Default,,0,0,0,,{\\b1}¡El Rey Demonio llega a Sasazuka!{\\b0}',
+        'Dialogue: 1,0:00:02.00,0:00:10.00,Sign,,0,0,0,,{\\an8\\c&H0080FF&}Cartel: MgRonald'
+      ].join('\\n');
+
+      const uploadTextFile = (name, content) => {
+        const input = document.getElementById('crplus-file-sub');
+        const dt = new DataTransfer();
+        dt.items.add(new File([content], name, { type: 'text/plain' }));
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+
+      // Open Fansub menu and upload .ass file
+      if (fansubItem) fansubItem.click();
+      await new Promise(r => setTimeout(r, 100));
+      uploadTextFile('test-fansub.ass', sampleAss);
+
+      // Wait for libass WASM worker to initialize and render a frame
+      let libassState = 'missing';
+      let libassRenderedPixels = 0;
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const layer = document.getElementById('crplus-libass-layer');
+        const canvas = document.getElementById('crplus-libass-canvas');
+        if (layer) {
+          libassState = layer.dataset.rendererState || 'init';
+        }
+        if (libassState === 'active' && canvas && canvas.width > 0 && canvas.height > 0) {
+          const ctx = canvas.getContext('2d');
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let nonZero = 0;
+          for (let p = 3; p < data.length; p += 16) {
+            if (data[p] > 0) nonZero++;
+          }
+          libassRenderedPixels = nonZero;
+          if (nonZero > 0) break;
+        }
+        if (libassState === 'fallback') break;
+      }
+
+      const layerEl = document.getElementById('crplus-libass-layer');
+      const canvasEl = document.getElementById('crplus-libass-canvas');
+      const libassVisible = Boolean(layerEl && !layerEl.hidden && getComputedStyle(layerEl).visibility === 'visible');
+      const domOverlayEmptyDuringLibass =
+        (document.getElementById('crplus-subtitle-overlay')?.innerHTML || '') === '' &&
+        (document.getElementById('crplus-subtitle-top')?.innerHTML || '') === '';
+
+      // Apply +1.0s offset via sync controls (+0.5s twice)
+      if (fansubItem) fansubItem.click();
+      await new Promise(r => setTimeout(r, 100));
+      const syncToggle = document.getElementById('crplus-sync-toggle');
+      if (syncToggle && syncToggle.getAttribute('aria-expanded') !== 'true') syncToggle.click();
+      document.getElementById('crplus-sync-p5').click();
+      document.getElementById('crplus-sync-p5').click();
+      await new Promise(r => setTimeout(r, 150));
+
+      const libassOffsetAttr = layerEl?.dataset?.offsetSec ?? null;
+      const libassRenderTimeAfterOffset = layerEl?.dataset?.lastRenderTime ?? null;
+
+      // Upload .srt file -> must hide libass canvas and activate DOM overlay fallback
+      const sampleSrt = '1\\n00:00:01,000 --> 00:00:10,000\\nHola desde SRT fallback\\n';
+      uploadTextFile('test-fallback.srt', sampleSrt);
+      await new Promise(r => setTimeout(r, 150));
+
+      const libassHiddenAfterSrt = Boolean(layerEl && layerEl.hidden);
+      const srtDomText = (document.getElementById('crplus-subtitle-overlay')?.textContent || '').trim();
+
+      return {
+        extraBtnInStack,
+        injectedItems,
+        playPauseToggles,
+        menuOpened,
+        fansubSectionVisible,
+        submitOverflowsMenu,
+        menuClosedByEsc,
+        prefilledTitle,
+        prefilledSeason,
+        prefilledEp,
+        nativeSubVis,
+        libassLayerExists: Boolean(layerEl),
+        libassCanvasExists: Boolean(canvasEl),
+        libassState,
+        libassVisible,
+        libassRenderedPixels,
+        domOverlayEmptyDuringLibass,
+        libassOffsetAttr,
+        libassRenderTimeAfterOffset,
+        libassHiddenAfterSrt,
+        srtDomText
+      };
+    })()`);
+
+    ws.close();
+    return result;
+  } finally {
+    chrome.kill('SIGKILL');
+  }
+}
+
+const { server, port } = await startServer();
+try {
+  const res = await runCdp(port);
+  console.log(JSON.stringify(res, null, 2));
+
+  const failures = [];
+  if (res.extraBtnInStack) failures.push('Expected NO redundant CC+ button in native bottom-right-controls-stack');
+  if (res.injectedItems !== 3) failures.push(`Expected 3 Crunchyroll+ items inside native Subtitles/CC menu, got ${res.injectedItems}`);
+  if (res.playPauseToggles !== 0) failures.push(`Expected 0 play/pause toggles, got ${res.playPauseToggles}`);
+  if (!res.menuOpened || !res.fansubSectionVisible || !res.menuClosedByEsc) failures.push('Expected Fansub ES… item to open fansub panel and Escape to close it');
+  if (res.submitOverflowsMenu) failures.push('Expected Buscar button to fit inside #crplus-menu without overflowing');
+  if (res.prefilledTitle !== 'The Devil is a Part-Timer!' || res.prefilledSeason !== '1' || res.prefilledEp !== '1') {
+    failures.push(`Expected JSON-LD prefill ("The Devil is a Part-Timer!", T1 E1), got "${res.prefilledTitle}" T${res.prefilledSeason} E${res.prefilledEp}`);
+  }
+  if (res.nativeSubVis !== 'hidden') failures.push(`Expected Bitmovin native subs visibility=hidden, got "${res.nativeSubVis}"`);
+  if (!res.libassLayerExists || !res.libassCanvasExists) {
+    failures.push('Expected #crplus-libass-layer and #crplus-libass-canvas to exist after loading .ass fansub');
+  }
+  if (res.libassState !== 'active') {
+    failures.push(`Expected libass WASM renderer state="active", got "${res.libassState}"`);
+  }
+  if (!res.libassVisible) {
+    failures.push('Expected #crplus-libass-layer to be visible even when crplus-hide-native-subs is enabled');
+  }
+  if (res.libassRenderedPixels <= 0) {
+    failures.push(`Expected libass canvas to draw non-transparent subtitle pixels, got ${res.libassRenderedPixels}`);
+  }
+  if (!res.domOverlayEmptyDuringLibass) {
+    failures.push('Expected DOM subtitle overlays to be empty while libass canvas renderer is active');
+  }
+  if (res.libassOffsetAttr !== '1' || Number(res.libassRenderTimeAfterOffset) !== 4) {
+    failures.push(`Expected offsetSec=1 and renderTime=4 after +1.0s adjustment, got offset=${res.libassOffsetAttr}, renderTime=${res.libassRenderTimeAfterOffset}`);
+  }
+  if (!res.libassHiddenAfterSrt || !res.srtDomText.includes('Hola desde SRT fallback')) {
+    failures.push(`Expected .srt upload to hide libass and render via DOM overlay, got hidden=${res.libassHiddenAfterSrt}, text="${res.srtDomText}"`);
+  }
+
+  if (failures.length > 0) {
+    console.error('FAILURES:\n - ' + failures.join('\n - '));
+    process.exit(1);
+  }
+  console.log('ALL PLAYER CHECKS PASSED');
+} finally {
+  server.closeAllConnections?.();
+  server.close();
+}
