@@ -64,12 +64,20 @@ function bindSettingsToUI() {
     el.addEventListener('change', () => savePartial({ [id]: el.checked }));
   }
 
-  for (const fieldId of ['subdlApiKey', 'openSubtitlesApiKey', 'communityApiUrl']) {
+  for (const fieldId of [
+    'subdlApiKey',
+    'openSubtitlesApiKey',
+    'communityApiUrl',
+    'subdivxBridgeUrl',
+    'subdivxBridgeToken'
+  ]) {
     const el = document.getElementById(fieldId);
     if (!el) continue;
     el.value = currentSettings[fieldId] || '';
     el.addEventListener('change', () => {
-      savePartial({ [fieldId]: el.value.trim() });
+      const value = el.value.trim();
+      if (fieldId === 'subdivxBridgeUrl') ensureBridgePermission(value);
+      savePartial({ [fieldId]: value });
     });
   }
 
@@ -124,6 +132,19 @@ function bindSettingsToUI() {
     minRatingVal.textContent = Number(minRatingEl.value).toFixed(1);
     savePartial({ defaultMinRating: Number(minRatingEl.value) });
   });
+}
+
+async function ensureBridgePermission(rawUrl) {
+  if (!rawUrl || !chrome.permissions?.request) return;
+  try {
+    const url = new URL(rawUrl);
+    // Chrome match patterns ignore ports; a pattern with :8787 is rejected.
+    const origin = `${url.protocol}//${url.hostname}/*`;
+    const granted = await chrome.permissions.contains({ origins: [origin] });
+    if (!granted) await chrome.permissions.request({ origins: [origin] });
+  } catch {
+    // The background fetch will report a clear error if the origin stays denied.
+  }
 }
 
 async function savePartial(partial) {

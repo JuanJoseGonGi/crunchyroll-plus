@@ -15,6 +15,8 @@
   "optSubdlKey": { "message": "API Key SubDL" },
   "optOpenSubtitlesKey": { "message": "API Key OpenSubtitles" },
   "optCommunityUrl": { "message": "Servidor comunitario" },
+  "optSubdivxBridge": { "message": "Puente de Subdivx" },
+  "optSubdivxToken": { "message": "Token del puente" },
   "optTranslator": { "message": "Traductor" },
   "optDeeplKey": { "message": "API Key DeepL" },
   "optFontSize": { "message": "Tamaño" },

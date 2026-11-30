@@ -904,12 +904,16 @@
           ? 'Addic7ed'
           : item.provider === 'wyzie'
             ? 'Wyzie'
-            : 'SubDL';
+            : item.provider === 'subdivx'
+              ? 'Subdivx'
+              : 'SubDL';
     const who = item.author || providerTag;
     const fmt = /\.(ass|ssa)$/i.test(item.name || '') ? 'ASS' : 'SRT';
+    const season = item.season ?? item.requestedSeason;
+    const episode = item.episode ?? item.requestedEpisode;
     return {
       title: `Fansub · ${who}`,
-      meta: [item.season ? `S${item.season}` : '', item.episode ? `E${item.episode}` : '', fmt]
+      meta: [season ? `S${season}` : '', episode ? `E${episode}` : '', fmt]
         .filter(Boolean)
         .join(' · ')
     };

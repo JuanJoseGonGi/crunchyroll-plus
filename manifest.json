@@ -21,7 +21,14 @@
     "https://*.strem.io/*",
     "https://api.gestdown.info/*",
     "https://sub.wyzie.io/*",
-    "https://raw.githubusercontent.com/*"
+    "https://raw.githubusercontent.com/*",
+    "https://animetosho.org/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "icons": {
     "16": "icons/icon16.png",

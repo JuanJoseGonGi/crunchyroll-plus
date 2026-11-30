@@ -4,6 +4,15 @@
 
 import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from './community-client.js';
 import { resolveIdsFromAniList } from './anime-id-map.js';
+import { fetchAnimeToshoMetadata } from './animetosho-metadata.js';
+import {
+  bridgeAuthHeaders,
+  bridgeBaseUrl,
+  isSubdivxConfigured,
+  mapSubdivxItem,
+  normalizeSubdivxDownload,
+  subdivxCacheKey
+} from './subdivx-bridge.js';
 
 const DEFAULT_SETTINGS = {
   // Subtitles & Fansubs
@@ -18,6 +27,8 @@ const DEFAULT_SETTINGS = {
   subdlApiKey: '',
   openSubtitlesApiKey: '',
   communityApiUrl: '',
+  subdivxBridgeUrl: '',
+  subdivxBridgeToken: '',
   subtitleFontSize: 22,
   subtitleBgOpacity: 0.72,
 
@@ -463,6 +474,97 @@ function matchesRequestedEpisode(item, season, episode) {
   return true;
 }
 
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise.then(
+      (value) => ({ status: 'fulfilled', value }),
+      (reason) => ({ status: 'rejected', reason })
+    ),
+    new Promise((resolve) => setTimeout(() => resolve({ status: 'timeout' }), ms))
+  ]);
+}
+
+async function searchSubdivx(settings, query, season, episode) {
+  const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
+  if (!base) return [];
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 240000);
+  try {
+    const resp = await fetch(`${base}/subtitles/search`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...bridgeAuthHeaders(settings.subdivxBridgeToken)
+      },
+      body: JSON.stringify({
+        query,
+        season: Number(season) || null,
+        episode: Number(episode) || null
+      }),
+      signal: controller.signal
+    });
+    if (!resp.ok) {
+      let detail = '';
+      try {
+        detail = (await resp.json()).error || '';
+      } catch {
+        // ignore
+      }
+      throw new Error(`Subdivx bridge HTTP ${resp.status}${detail ? `: ${detail}` : ''}`);
+    }
+    const data = await resp.json();
+    return (data.subtitles || [])
+      .map((item) => mapSubdivxItem(item, query, season, episode))
+      .filter(Boolean);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw new Error('Subdivx bridge timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function downloadSubdivxSubtitle(settings, item) {
+  const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
+  if (!base) throw new Error('Subdivx bridge is not configured');
+
+  const rawId = item.subdivxId ?? String(item.id || '').replace(/^subdivx:/, '');
+  if (!rawId) throw new Error('Invalid Subdivx item');
+
+  const params = new URLSearchParams();
+  const season = item.requestedSeason ?? item.season;
+  const episode = item.requestedEpisode ?? item.episode;
+  if (season) params.set('season', String(season));
+  if (episode) params.set('episode', String(episode));
+  const suffix = params.toString() ? `?${params.toString()}` : '';
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 180000);
+  try {
+    const resp = await fetch(`${base}/subtitles/${encodeURIComponent(rawId)}/download${suffix}`, {
+      headers: { Accept: 'application/json', ...bridgeAuthHeaders(settings.subdivxBridgeToken) },
+      signal: controller.signal
+    });
+    if (!resp.ok) {
+      let detail = '';
+      try {
+        detail = (await resp.json()).error || '';
+      } catch {
+        // ignore
+      }
+      throw new Error(`Subdivx download HTTP ${resp.status}${detail ? `: ${detail}` : ''}`);
+    }
+    return normalizeSubdivxDownload(await resp.json());
+  } catch (err) {
+    if (err?.name === 'AbortError') throw new Error('Subdivx download timed out');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function handleSearchFansubs(query, season, episode) {
   const { settings } = await handleGetSettings();
   const langProfile = getLangProfile(settings.targetLanguage);
@@ -472,11 +574,19 @@ async function handleSearchFansubs(query, season, episode) {
   const providers = ['OpenSubtitles', 'Addic7ed'];
   if (subdlKey) providers.push('SubDL');
   if (osKey) providers.push('OpenSubtitles API');
+  const subdivxConfigured = isSubdivxConfigured(settings);
+  if (subdivxConfigured) providers.push('Subdivx');
 
   let romajiTitle = null;
   let resolvedIds = null;
+  let animeTosho = null;
+  const [ratingResult, animeToshoResult] = await Promise.allSettled([
+    handleGetAnimeRating(query),
+    fetchAnimeToshoMetadata(query)
+  ]);
   try {
-    const meta = await handleGetAnimeRating(query);
+    const meta = ratingResult.status === 'fulfilled' ? ratingResult.value : null;
+    animeTosho = animeToshoResult.status === 'fulfilled' ? animeToshoResult.value : null;
     if (meta?.rating?.id) {
       resolvedIds = await resolveIdsFromAniList(meta.rating.id);
     }
@@ -487,9 +597,21 @@ async function handleSearchFansubs(query, season, episode) {
     // ignore
   }
 
+  const animeToshoTitle =
+    animeTosho?.name && normalizeTitle(animeTosho.name) !== normalizeTitle(query) ? animeTosho.name : null;
   const queriesToTry = [query];
   if (romajiTitle) queriesToTry.push(romajiTitle);
+  if (animeToshoTitle && !queriesToTry.some((q) => normalizeTitle(q) === normalizeTitle(animeToshoTitle))) {
+    queriesToTry.push(animeToshoTitle);
+  }
   const exactImdbId = resolvedIds?.imdb_id || null;
+
+  // One Subdivx call per episode. The bridge tries the canonical title first and
+  // picks the episode from the pack at download time, so it does not need the
+  // per-query loop below.
+  const subdivxPromise = subdivxConfigured
+    ? searchSubdivx(settings, romajiTitle || animeToshoTitle || query, season, episode)
+    : null;
 
   const combined = [];
   const seenIds = new Set();
@@ -535,6 +657,27 @@ async function handleSearchFansubs(query, season, episode) {
     if (hasExactHuman) break;
   }
 
+  if (subdivxPromise) {
+    // If another provider already found the exact episode, give a warm bridge a
+    // short grace period instead of holding the native menu for a cold solve.
+    const hasExact = combined.some(
+      (x) => !x.isAi && (!episode || Number(x.episode) === Number(episode))
+    );
+    const settled = await withTimeout(subdivxPromise, hasExact ? 8000 : 90000);
+    if (settled.status === 'fulfilled') {
+      for (const item of settled.value) {
+        if (!matchesRequestedEpisode(item, season, episode)) continue;
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        combined.push({ ...item, isAi: isAiGeneratedSub(item) });
+      }
+    } else if (settled.status === 'rejected') {
+      errors.push(settled.reason?.message || 'Subdivx bridge error');
+    } else {
+      errors.push('Subdivx bridge is still warming up; try the next episode or retry');
+    }
+  }
+
   combined.sort((a, b) => {
     if (a.isAi !== b.isAi) return a.isAi ? 1 : -1;
 
@@ -555,6 +698,7 @@ async function handleSearchFansubs(query, season, episode) {
     providers,
     triedRomaji: romajiTitle,
     resolvedIds,
+    animeTosho: animeTosho ? { name: animeTosho.name, anidbId: animeTosho.anidbId } : null,
     warnings: errors
   };
 }
@@ -636,9 +780,19 @@ async function searchOpenSubtitles(apiKey, query, season, episode, langProfile =
 
 async function handleDownloadFansub(item) {
   if (!item) throw new Error('Invalid item');
-  const cacheKey = item.id || item.url || `os:${item.fileId}`;
+  // A Subdivx season pack is one item reused for every episode, so the
+  // requested episode must be part of the cache key.
+  const cacheKey =
+    item.provider === 'subdivx' ? subdivxCacheKey(item) : item.id || item.url || `os:${item.fileId}`;
   const cached = lruGet(cacheKey);
   if (cached) return { ok: true, ...cached, fromCache: true };
+
+  if (item.provider === 'subdivx') {
+    const { settings } = await handleGetSettings();
+    const result = await downloadSubdivxSubtitle(settings, item);
+    lruSet(cacheKey, result);
+    return { ok: true, ...result };
+  }
 
   let downloadUrl = item.url;
 
