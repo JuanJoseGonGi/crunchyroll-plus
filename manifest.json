@@ -23,6 +23,7 @@
     "https://sub.wyzie.io/*",
     "https://raw.githubusercontent.com/*",
     "https://animetosho.org/*",
+    "https://www.subdivx.com/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
@@ -52,6 +53,10 @@
   },
   "web_accessible_resources": [
     {
+      "resources": ["src/subdivx-zip.js", "src/subdivx-protocol.js"],
+      "matches": ["https://www.subdivx.com/*"]
+    },
+    {
       "resources": [
         "vendor/libass/subtitles-octopus.js",
         "vendor/libass/subtitles-octopus-worker.js",
@@ -63,6 +68,12 @@
     }
   ],
   "content_scripts": [
+    {
+      "matches": ["https://www.subdivx.com/*"],
+      "js": ["src/subdivx-client.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
     {
       "matches": ["https://*.crunchyroll.com/*"],
       "js": ["src/injected-hook.js"],
