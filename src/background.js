@@ -5,6 +5,7 @@
 import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from './community-client.js';
 import { resolveIdsFromAniList } from './anime-id-map.js';
 import { fetchAnimeToshoMetadata } from './animetosho-metadata.js';
+import { SEARCH_TTL_MS, cacheGet, cachePut, searchCacheKey } from './subdivx-cache.js';
 import {
   bridgeAuthHeaders,
   bridgeBaseUrl,
@@ -535,9 +536,19 @@ async function subdivxClientSend(message) {
 }
 
 async function searchSubdivxClient(query, season, episode) {
+  const key = searchCacheKey({ query, season, episode });
+  const cached = await cacheGet(key);
+  // An empty array is truthy: caching "no results" would hide a title for the
+  // whole TTL after a single transient failure.
+  if (Array.isArray(cached) && cached.length) return cached;
+
   const result = await subdivxClientSend({ type: 'SUBDIVX_SEARCH', query, season, episode });
   if (!result?.ok) throw new Error(result?.error || 'Subdivx search failed');
-  return (result.items || []).map((item) => mapSubdivxItem(item, query, season, episode)).filter(Boolean);
+  const items = (result.items || [])
+    .map((item) => mapSubdivxItem(item, query, season, episode))
+    .filter(Boolean);
+  if (items.length) await cachePut(key, items, SEARCH_TTL_MS);
+  return items;
 }
 
 async function downloadSubdivxClient(item) {
