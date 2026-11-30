@@ -1,3 +1,6 @@
 .chrome-test-profile/
 tests/screenshots/
 .DS_Store
+
+.agents/
+skills-lock.json
