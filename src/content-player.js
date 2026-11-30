@@ -934,9 +934,13 @@
     const fmt = /\.(ass|ssa)$/i.test(item.name || '') ? 'ASS' : 'SRT';
     const season = item.season ?? item.requestedSeason;
     const episode = item.episode ?? item.requestedEpisode;
+    // The provider is not what tells two rows apart, and how many episodes a pack
+    // holds does not change the choice: the download picks this episode's file
+    // anyway. What does help is the author and how used the entry is.
+    const downloads = Number(item.downloads) > 0 ? `${Number(item.downloads)}↓` : '';
     return {
       title: `Fansub · ${who}`,
-      meta: [season ? `S${season}` : '', episode ? `E${episode}` : '', fmt]
+      meta: [season ? `S${season}` : '', episode ? `E${episode}` : '', fmt, downloads]
         .filter(Boolean)
         .join(' · ')
     };
