@@ -64,6 +64,7 @@
   "placeholderSeason": { "message": "T" },
   "placeholderEpisode": { "message": "Ep" },
   "btnSearch": { "message": "Buscar" },
+  "btnEdit": { "message": "Editar" },
   "btnSearching": { "message": "Buscando..." },
   "btnUse": { "message": "Usar" },
   "btnRetry": { "message": "Reintentar" },

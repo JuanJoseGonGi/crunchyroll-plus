@@ -375,10 +375,48 @@ html.crplus-hide-native-subs video::cue {
   text-decoration: underline;
 }
 
+.crplus-ep-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.crplus-ep-label {
+  color: #d1d5db;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.crplus-subtle-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  color: #d1d5db;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.crplus-subtle-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
 .crplus-search-form {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.crplus-search-form[hidden] {
+  display: none !important;
 }
 
 .crplus-search-form input {

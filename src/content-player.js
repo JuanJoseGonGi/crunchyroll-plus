@@ -1025,7 +1025,11 @@
         </div>
 
         <div class="crplus-section" id="crplus-fansub-section" hidden>
-          <form id="crplus-search-form" class="crplus-search-form">
+          <div class="crplus-ep-context">
+            <span id="crplus-ep-label" class="crplus-ep-label"></span>
+            <button type="button" id="crplus-toggle-search" class="crplus-subtle-btn" aria-expanded="false">${escapeHtml(t('btnEdit'))}</button>
+          </div>
+          <form id="crplus-search-form" class="crplus-search-form" hidden>
             <input type="text" id="crplus-q-title" placeholder="${escapeHtml(t('placeholderAnimeTitle'))}" required />
             <div class="crplus-search-row">
               <label class="crplus-num-field">
@@ -1165,6 +1169,17 @@
 
     menuEl.querySelector('#crplus-search-form').addEventListener('submit', onSearchSubmit);
 
+    const toggleSearchBtn = menuEl.querySelector('#crplus-toggle-search');
+    const searchFormEl = menuEl.querySelector('#crplus-search-form');
+    if (toggleSearchBtn && searchFormEl) {
+      toggleSearchBtn.addEventListener('click', () => {
+        const nextOpen = searchFormEl.hidden;
+        searchFormEl.hidden = !nextOpen;
+        toggleSearchBtn.setAttribute('aria-expanded', String(nextOpen));
+        if (nextOpen) menuEl.querySelector('#crplus-q-title')?.focus();
+      });
+    }
+
     // Sync accordion
     menuEl.querySelector('#crplus-sync-toggle').addEventListener('click', () => {
       setSyncSectionOpen(!syncSectionOpen);
@@ -1293,6 +1308,14 @@
     }
   }
 
+  function updateEpisodeContextLabel(title, season, episode) {
+    if (!menuEl) return;
+    const el = menuEl.querySelector('#crplus-ep-label');
+    if (!el) return;
+    const epTag = [season ? `S${season}` : '', episode ? `E${episode}` : ''].filter(Boolean).join(' ');
+    el.textContent = [title || '', epTag].filter(Boolean).join(' · ');
+  }
+
   function prefillSearchInputs() {
     if (!menuEl || !episodeInfo) return;
     const qInput = menuEl.querySelector('#crplus-q-title');
@@ -1301,6 +1324,7 @@
     if (qInput && !qInput.value && episodeInfo.seriesTitle) qInput.value = episodeInfo.seriesTitle;
     if (sInput && !sInput.value && episodeInfo.season) sInput.value = String(episodeInfo.season);
     if (eInput && !eInput.value && episodeInfo.episode) eInput.value = String(episodeInfo.episode);
+    updateEpisodeContextLabel(qInput?.value, sInput?.value, eInput?.value);
   }
 
   function onSearchSubmit(e) {
@@ -1309,6 +1333,11 @@
     const s = menuEl.querySelector('#crplus-q-season').value.trim();
     const ep = menuEl.querySelector('#crplus-q-ep').value.trim();
     if (!q) return;
+    updateEpisodeContextLabel(q, s, ep);
+    const searchFormEl = menuEl.querySelector('#crplus-search-form');
+    const toggleBtn = menuEl.querySelector('#crplus-toggle-search');
+    if (searchFormEl) searchFormEl.hidden = true;
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
     lastSearchSignature = `${q}|${s}|${ep}`;
     runFansubSearch(q, s, ep);
   }

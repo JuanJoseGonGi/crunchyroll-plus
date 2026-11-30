@@ -250,6 +250,9 @@ async function runCdp(port) {
       const fansubSection = document.getElementById('crplus-fansub-section');
       const fansubSectionVisible = Boolean(fansubSection && !fansubSection.hidden);
       const menuRect = menu.getBoundingClientRect();
+      const searchForm = document.getElementById('crplus-search-form');
+      const searchFormHiddenByDefault = Boolean(searchForm && searchForm.hidden);
+      document.getElementById('crplus-toggle-search').click();
       const submitRect = document.getElementById('crplus-q-submit').getBoundingClientRect();
       const submitOverflowsMenu = submitRect.right > menuRect.right - 4;
       const prefilledTitle = document.getElementById('crplus-q-title').value;

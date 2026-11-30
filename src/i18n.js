@@ -40,6 +40,7 @@
     placeholderSeason: 'S',
     placeholderEpisode: 'Ep',
     btnSearch: 'Search',
+    btnEdit: 'Edit',
     btnSearching: 'Searching...',
     btnUse: 'Use',
     btnRetry: 'Retry',
