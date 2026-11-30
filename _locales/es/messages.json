@@ -6,6 +6,7 @@
   "tabFilters": { "message": "Filtros" },
   "tabHidden": { "message": "Ocultos" },
 
+  "optTargetLanguage": { "message": "Idioma de subtítulos" },
   "optAutoSync": { "message": "Auto-sincronizar fansubs" },
   "optRememberFansub": { "message": "Recordar fansub por serie" },
   "optAutoTranslate": { "message": "Traducir si falta español" },
@@ -79,8 +80,8 @@
   "btnTapSync": { "message": "Tap-to-Sync (S)" },
   "btnSpeakingNow": { "message": "Está hablando ahora (S)" },
   "dropzonePrompt": { "message": "Suelta tu archivo de fansub (.ASS, .SRT o .VTT)" },
-  "menuItemAutoTranslate": { "message": "Español (Auto)" },
-  "menuItemDual": { "message": "Español + EN (Dual)" },
+  "menuItemAutoTranslate": { "message": "$1 (Auto)" },
+  "menuItemDual": { "message": "$1 + EN (Dual)" },
   "menuItemFansub": { "message": "Fansub ES…" },
   "menuItemUpload": { "message": "Subir .ASS/.SRT…" },
   "menuItemSearchingFansubs": { "message": "Buscando fansubs…" },

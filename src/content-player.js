@@ -14,6 +14,7 @@
   }
 
   let settings = {
+    targetLanguage: 'es',
     autoTranslateWhenNoEs: true,
     autoLoadPreferredFansub: true,
     autoSyncWithOfficial: true,
@@ -23,6 +24,26 @@
     subtitleFontSize: 22,
     subtitleBgOpacity: 0.72
   };
+
+  const LANG_NAMES = {
+    es: 'Español',
+    en: 'English',
+    pt: 'Português',
+    fr: 'Français',
+    de: 'Deutsch',
+    it: 'Italiano',
+    ar: 'العربية',
+    id: 'Bahasa Indonesia',
+    vi: 'Tiếng Việt'
+  };
+
+  function getTargetLang() {
+    return settings.targetLanguage || 'es';
+  }
+
+  function getTargetLangName() {
+    return LANG_NAMES[getTargetLang()] || getTargetLang().toUpperCase();
+  }
 
   let videoEl = null;
   let overlayBottomEl = null;
@@ -75,11 +96,17 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.settings?.newValue) {
+      const prevLang = settings.targetLanguage;
       settings = { ...settings, ...changes.settings.newValue };
       dualMode = Boolean(settings.dualSubtitles);
       applyOverlayStyle();
       syncNativeSubsVisibility();
       updateMenuUI();
+      if (settings.targetLanguage !== prevLang) {
+        fansubFetchState = 'idle';
+        prefetchedForSig = '';
+        prefetchEpisodeFansubs();
+      }
     }
   });
 
@@ -150,12 +177,16 @@
     currentMediaKey = `offset:${epKey}`;
     await restoreSavedOffset();
 
-    const esTrack = tracks['es-419'] || tracks['es-ES'] || findLocaleTrack(tracks, /^es/i);
+    const targetCode = getTargetLang();
+    const targetTrack = findLocaleTrack(tracks, new RegExp(`^${targetCode}`, 'i'));
     const enTrack = tracks['en-US'] || tracks['en-GB'] || findLocaleTrack(tracks, /^en/i);
-    hasOfficialSpanish = Boolean(esTrack);
+    hasOfficialSpanish = Boolean(targetTrack);
 
-    // Load official reference track silently so Auto-Sync (alass-style) is always ready
-    const refTrack = enTrack || esTrack || Object.values(tracks)[0];
+    // Load official reference track silently so Auto-Sync & translation are ready
+    const refTrack =
+      (targetCode !== 'en' ? enTrack : null) ||
+      targetTrack ||
+      Object.values(tracks)[0];
     if (refTrack) {
       await loadReferenceTrack(refTrack);
     }
@@ -639,11 +670,11 @@
     if (indices.length === 0) return;
 
     try {
-      const resp = await chrome.runtime.sendMessage({
+      const resp = await sendMsg({
         type: 'TRANSLATE_BATCH',
         texts,
-        sourceLang: 'en',
-        targetLang: 'es'
+        sourceLang: 'auto',
+        targetLang: getTargetLang()
       });
 
       if (resp?.ok && Array.isArray(resp.translations)) {
@@ -988,9 +1019,10 @@
       isolatePlayerEvents(sep);
       listEl.appendChild(sep);
 
+      const langName = getTargetLangName();
       const items = [
-        { key: 'translate', label: t('menuItemAutoTranslate') },
-        { key: 'dual', label: t('menuItemDual') }
+        { key: 'translate', label: t('menuItemAutoTranslate', langName) },
+        { key: 'dual', label: t('menuItemDual', langName) }
       ];
 
       for (const def of items) {

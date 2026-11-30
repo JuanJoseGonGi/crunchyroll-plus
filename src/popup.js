@@ -73,6 +73,14 @@ function bindSettingsToUI() {
     });
   }
 
+  const targetLangEl = document.getElementById('targetLanguage');
+  if (targetLangEl) {
+    targetLangEl.value = currentSettings.targetLanguage || 'es';
+    targetLangEl.addEventListener('change', () => {
+      savePartial({ targetLanguage: targetLangEl.value });
+    });
+  }
+
   const engineEl = document.getElementById('translatorEngine');
   const deeplGroup = document.getElementById('deeplKeyGroup');
   const deeplKeyEl = document.getElementById('deeplApiKey');

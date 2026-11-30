@@ -6,6 +6,7 @@ import { fetchCommunityMatch, submitCommunityVote } from './community-client.js'
 
 const DEFAULT_SETTINGS = {
   // Subtitles & Fansubs
+  targetLanguage: 'es',
   autoTranslateWhenNoEs: true,
   autoLoadPreferredFansub: true,
   autoSyncWithOfficial: true,
@@ -326,6 +327,22 @@ async function handleFetchSubtitleText(url) {
 
 // --- Unified Fansub Search (Keyless OpenSubtitles v3 + SubDL + OpenSubtitles + AniList Romaji) ---
 
+const LANG_PROFILES = {
+  es: { os3: /^(spa|es)/i, subdl: 'ES', os: 'es,es-mx', code: 'es' },
+  en: { os3: /^(eng|en)/i, subdl: 'EN', os: 'en', code: 'en' },
+  pt: { os3: /^(por|pob|pt)/i, subdl: 'PT,BR_PT', os: 'pt-br,pt-pt', code: 'pt' },
+  fr: { os3: /^(fre|fra|fr)/i, subdl: 'FR', os: 'fr', code: 'fr' },
+  de: { os3: /^(ger|deu|de)/i, subdl: 'DE', os: 'de', code: 'de' },
+  it: { os3: /^(ita|it)/i, subdl: 'IT', os: 'it', code: 'it' },
+  ar: { os3: /^(ara|ar)/i, subdl: 'AR', os: 'ar', code: 'ar' },
+  id: { os3: /^(ind|id)/i, subdl: 'ID', os: 'id', code: 'id' },
+  vi: { os3: /^(vie|vi)/i, subdl: 'VI', os: 'vi', code: 'vi' }
+};
+
+function getLangProfile(lang) {
+  return LANG_PROFILES[String(lang || 'es').toLowerCase()] || LANG_PROFILES.es;
+}
+
 const imdbIdCache = new Map(); // normalized title -> imdbId | null
 
 async function resolveImdbId(query) {
@@ -348,7 +365,7 @@ async function resolveImdbId(query) {
   }
 }
 
-async function searchOpenSubtitlesKeyless(query, season, episode) {
+async function searchOpenSubtitlesKeyless(query, season, episode, langProfile) {
   if (!episode) return [];
   const imdbId = await resolveImdbId(query);
   if (!imdbId) return [];
@@ -361,7 +378,7 @@ async function searchOpenSubtitlesKeyless(query, season, episode) {
   const data = await resp.json();
   const subs = Array.isArray(data.subtitles) ? data.subtitles : [];
   return subs
-    .filter((sub) => /^(spa|es)/i.test(sub.lang || '') && sub.url)
+    .filter((sub) => langProfile.os3.test(sub.lang || '') && sub.url)
     .slice(0, 10)
     .map((sub) => ({
       provider: 'opensubtitles-v3',
@@ -370,7 +387,7 @@ async function searchOpenSubtitlesKeyless(query, season, episode) {
       author: sub.releaseGroup || 'OpenSubtitles',
       season: sub.season || s,
       episode: sub.episode || e,
-      language: sub.lang || 'spa',
+      language: sub.lang || langProfile.code,
       downloads: Number(sub.g || 0),
       url: sub.url
     }));
@@ -390,6 +407,7 @@ function matchesRequestedEpisode(item, season, episode) {
 
 async function handleSearchFansubs(query, season, episode) {
   const { settings } = await handleGetSettings();
+  const langProfile = getLangProfile(settings.targetLanguage);
   const subdlKey = (settings.subdlApiKey || '').trim();
   const osKey = (settings.openSubtitlesApiKey || '').trim();
 
@@ -415,9 +433,9 @@ async function handleSearchFansubs(query, season, episode) {
   const errors = [];
 
   for (const q of queriesToTry) {
-    const tasks = [searchOpenSubtitlesKeyless(q, season, episode)];
-    if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode));
-    if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode));
+    const tasks = [searchOpenSubtitlesKeyless(q, season, episode, langProfile)];
+    if (subdlKey) tasks.push(searchSubDL(subdlKey, q, season, episode, langProfile));
+    if (osKey) tasks.push(searchOpenSubtitles(osKey, q, season, episode, langProfile));
 
     const settled = await Promise.allSettled(tasks);
     for (const res of settled) {
@@ -462,13 +480,13 @@ async function handleSearchFansubs(query, season, episode) {
   };
 }
 
-async function searchSubDL(apiKey, query, season, episode) {
+async function searchSubDL(apiKey, query, season, episode, langProfile = LANG_PROFILES.es) {
   const attempt = async (s, e) => {
     const params = new URLSearchParams({
       api_key: apiKey,
       film_name: query,
       type: 'tv',
-      languages: 'ES'
+      languages: langProfile.subdl
     });
     if (s) params.set('season_number', String(s));
     if (e) params.set('episode_number', String(e));
@@ -498,10 +516,10 @@ async function searchSubDL(apiKey, query, season, episode) {
   }));
 }
 
-async function searchOpenSubtitles(apiKey, query, season, episode) {
+async function searchOpenSubtitles(apiKey, query, season, episode, langProfile = LANG_PROFILES.es) {
   const params = new URLSearchParams({
     query,
-    languages: 'es,es-mx'
+    languages: langProfile.os
   });
   if (season) params.set('season_number', String(season));
   if (episode) params.set('episode_number', String(episode));
