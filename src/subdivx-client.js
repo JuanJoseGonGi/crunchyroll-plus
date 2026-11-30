@@ -88,18 +88,41 @@
     };
   }
 
-  async function download({ id, season, episode }) {
-    const { zip } = await loadModules();
+  async function fetchZip(id) {
     const response = await fetch(`/descargar.php?f=1&id=${encodeURIComponent(id)}`, {
       credentials: 'include'
     });
-    if (!response.ok) return { ok: false, error: `download_failed: HTTP ${response.status}` };
-
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (!bytes.length) return { ok: false, challenged: pageIsChallenged(), error: 'empty_response' };
+    return { status: response.status, bytes };
+  }
+
+  async function download({ id, season, episode }) {
+    const { zip } = await loadModules();
+
+    let attempt = await fetchZip(id);
+    // For a moment right after the challenge clears, Subdivx can answer the ZIP
+    // request with an HTML page instead of the archive. One short retry keeps the
+    // user's very first download working.
+    if (attempt.status !== 200 || !zip.isZip(attempt.bytes)) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      attempt = await fetchZip(id);
+    }
+
+    if (attempt.status !== 200) {
+      return { ok: false, challenged: pageIsChallenged(), error: `download_failed: HTTP ${attempt.status}` };
+    }
+    if (!attempt.bytes.length) {
+      return { ok: false, challenged: pageIsChallenged(), error: 'empty_response' };
+    }
+    if (zip.isRar(attempt.bytes)) {
+      return { ok: false, error: 'RAR archives are not supported' };
+    }
+    if (!zip.isZip(attempt.bytes)) {
+      return { ok: false, challenged: pageIsChallenged(), error: 'download_not_a_zip' };
+    }
 
     try {
-      const result = await zip.extractSubtitle(bytes, {
+      const result = await zip.extractSubtitle(attempt.bytes, {
         season: season ?? null,
         episode: episode ?? null
       });

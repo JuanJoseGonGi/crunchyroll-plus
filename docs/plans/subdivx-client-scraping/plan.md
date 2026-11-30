@@ -132,3 +132,13 @@ necesita una pestaña visible. Consecuencias:
   test no puede exigir algo que el entorno hace imposible.
 - En el producto, la pestaña se activa una vez al detectar el desafío; de ahí el `SUBDIVX_PREPARE`
   del player, para que ese coste caiga en la carga del episodio.
+
+### Lo que cazó el e2e (C7)
+
+Al retirar el bridge cambié la firma de `downloadSubdivxSubtitle(item)` pero no su llamador, que
+seguía pasando `(settings, item)`. El síntoma fue `Invalid Subdivx item` en la descarga, con la
+búsqueda funcionando perfectamente: ningún test unitario podía verlo porque `handleDownloadFansub`
+vive detrás de APIs de `chrome`. Es exactamente el motivo por el que C7 existe.
+
+Con el llamador corregido, el camino completo queda probado de punta a punta: búsqueda por el
+content script y descarga por el service worker, con el ZIP descomprimido en el navegador.

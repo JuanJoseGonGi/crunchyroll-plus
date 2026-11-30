@@ -309,7 +309,8 @@ async function runLocalMv3ExtensionTests() {
           ok: Boolean(download?.ok && (download?.text || '').length > 100),
           item: { id: item.id, name: item.name, isPack: item.isPack },
           filename: download?.filename || null,
-          textLength: (download?.text || '').length
+          textLength: (download?.text || '').length,
+          downloadError: download?.error || null
         };
       })()`);
     } catch (err) {

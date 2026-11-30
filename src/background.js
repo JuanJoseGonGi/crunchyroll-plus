@@ -808,7 +808,7 @@ async function handleDownloadFansub(item) {
 
   if (item.provider === 'subdivx') {
     const { settings } = await handleGetSettings();
-    const result = await downloadSubdivxSubtitle(settings, item);
+    const result = await downloadSubdivxSubtitle(item);
     lruSet(cacheKey, result);
     return { ok: true, ...result };
   }
