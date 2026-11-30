@@ -21,11 +21,33 @@ export function bridgeAuthHeaders(token) {
   return value ? { Authorization: `Bearer ${value}` } : {};
 }
 
-export function buildSubdivxQueries(query, season, episode) {
-  const title = String(query || '')
+export function cleanSubdivxTitle(raw) {
+  return String(raw || '')
     .replace(/[._]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Subdivx stores a series under one title, and which one it is (the user's
+// query, the AniList romaji, the AnimeTosho canonical name) is not knowable
+// here. Send the candidates in preference order and let the bridge try them.
+export function buildSubdivxTitles(...candidates) {
+  const seen = new Set();
+  const titles = [];
+  for (const candidate of candidates.flat()) {
+    const title = cleanSubdivxTitle(candidate);
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    titles.push(title);
+    if (titles.length >= 4) break;
+  }
+  return titles;
+}
+
+export function buildSubdivxQueries(query, season, episode) {
+  const title = cleanSubdivxTitle(query);
   if (!title) return [];
 
   const out = [];

@@ -16,6 +16,7 @@ import {
   bridgeAuthHeaders,
   bridgeBaseUrl,
   buildSubdivxQueries,
+  buildSubdivxTitles,
   isSubdivxConfigured,
   mapSubdivxItem,
   normalizeSubdivxDownload,
@@ -95,6 +96,14 @@ function testSubdivxQueries() {
   ]);
   assert.deepEqual(buildSubdivxQueries('Sousou.no.Frieren', null, null), ['Sousou no Frieren']);
   assert.deepEqual(buildSubdivxQueries('   ', 1, 1), []);
+}
+
+function testSubdivxTitles() {
+  assert.deepEqual(buildSubdivxTitles('Frieren', 'Sousou no Frieren', null), ['Frieren', 'Sousou no Frieren']);
+  assert.deepEqual(buildSubdivxTitles('Frieren', 'frieren', '  FRIEREN  '), ['Frieren']);
+  assert.deepEqual(buildSubdivxTitles('  Frieren..  ', '', undefined), ['Frieren']);
+  assert.deepEqual(buildSubdivxTitles('a', 'b', 'c', 'd', 'e'), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(buildSubdivxTitles(null, '', '   '), []);
 }
 
 function testSubdivxMapping() {
@@ -178,6 +187,9 @@ async function run() {
 
   testSubdivxQueries();
   console.log('PASS: Subdivx query builder');
+
+  testSubdivxTitles();
+  console.log('PASS: Subdivx title candidates');
 
   testSubdivxMapping();
   console.log('PASS: Subdivx item mapping');

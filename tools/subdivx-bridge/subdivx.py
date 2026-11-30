@@ -14,12 +14,15 @@ from __future__ import annotations
 import io
 import os
 import re
+import time
 import zipfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Iterable
 
 SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt")
 MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
+MAX_TITLE_CANDIDATES = 4
 
 VERSION_RE = re.compile(r"(?:index-min\.js|sdx-min\.css)\?v=([0-9.]+)", re.IGNORECASE)
 EPISODE_RE = re.compile(r"\bS(?P<season>\d{1,2})E(?P<episode>\d{1,3})\b", re.IGNORECASE)
@@ -79,6 +82,105 @@ def build_queries(title: str | None, season: int | None = None, episode: int | N
             seen.add(key)
             ordered.append(query)
     return ordered
+
+
+def normalize_titles(titles: Iterable[str] | None, limit: int = MAX_TITLE_CANDIDATES) -> list[str]:
+    """Normalize the caller's title candidates, dedupe case-insensitively, cap them."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in titles or []:
+        title = normalize_query(candidate)
+        if not title:
+            continue
+        key = title.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(title)
+        if len(ordered) >= max(1, limit):
+            break
+    return ordered
+
+
+def plan_search_attempts(
+    titles: Iterable[str] | None,
+    season: int | None = None,
+    episode: int | None = None,
+    max_queries: int = 2,
+    max_attempts: int = 4,
+) -> list[dict]:
+    """Order the (title, query) attempts across the caller's candidate titles.
+
+    The first title gets the episode-variant ladder, base title first; the rest
+    are only tried when it came back empty. Every later title keeps one attempt,
+    so a wide ladder on the primary title cannot starve the fallbacks, and the
+    whole search stays inside max_attempts requests.
+    """
+    candidates = normalize_titles(titles)
+    if not candidates:
+        return []
+    query_budget = max(1, int(max_queries))
+    attempt_budget = max(1, int(max_attempts))
+
+    attempts: list[dict] = []
+    for index, title in enumerate(candidates):
+        remaining = attempt_budget - len(attempts)
+        if remaining <= 0:
+            break
+        built = build_queries(title, season, episode)
+        if not built:
+            continue
+        slots_after = len(candidates) - index - 1
+        quota = max(1, min(query_budget, remaining - slots_after))
+        base = built[-1]
+        ladder = [base] + [item for item in built if item != base]
+        for query in ladder[:quota]:
+            attempts.append({"title": title, "query": query})
+    return attempts
+
+
+class TitleCache:
+    """Remember which candidate title produced results for a requested series.
+
+    The extension sends several candidates; once one wins, trying the losers
+    again on the next search only costs latency. TTL bounds staleness, the LRU
+    cap bounds memory, and a caller-supplied clock keeps it unit-testable.
+    """
+
+    def __init__(self, ttl: float = 6 * 3600.0, max_entries: int = 256, clock=None) -> None:
+        self.ttl = float(ttl)
+        self.max_entries = max(1, int(max_entries))
+        self._clock = clock or time.monotonic
+        self._entries: OrderedDict[str, tuple[float, str]] = OrderedDict()
+
+    @staticmethod
+    def _key(title: str | None) -> str:
+        return normalize_query(title).lower()
+
+    def get(self, title: str | None) -> str | None:
+        key = self._key(title)
+        if not key:
+            return None
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        stored_at, winner = entry
+        if self.ttl > 0 and self._clock() - stored_at >= self.ttl:
+            self._entries.pop(key, None)
+            return None
+        self._entries.move_to_end(key)
+        return winner
+
+    def put(self, requested: str | None, winner: str | None) -> None:
+        key = self._key(requested)
+        value = normalize_query(winner)
+        # An identity mapping would cost a lookup to learn nothing, and ttl <= 0 disables the cache.
+        if not key or not value or self.ttl <= 0 or self._key(value) == key:
+            return
+        self._entries[key] = (self._clock(), value)
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
 
 
 def parse_ajax_items(payload) -> list[dict]:

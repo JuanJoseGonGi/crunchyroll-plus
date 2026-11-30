@@ -8,6 +8,7 @@ import { fetchAnimeToshoMetadata } from './animetosho-metadata.js';
 import {
   bridgeAuthHeaders,
   bridgeBaseUrl,
+  buildSubdivxTitles,
   isSubdivxConfigured,
   mapSubdivxItem,
   normalizeSubdivxDownload,
@@ -489,10 +490,11 @@ function withTimeout(promise, ms) {
   ]);
 }
 
-async function searchSubdivx(settings, query, season, episode) {
+async function searchSubdivx(settings, query, season, episode, titles = []) {
   const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
   if (!base) return [];
 
+  const candidates = buildSubdivxTitles(titles.length ? titles : [query]);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 240000);
   try {
@@ -505,6 +507,7 @@ async function searchSubdivx(settings, query, season, episode) {
       },
       body: JSON.stringify({
         query,
+        titles: candidates,
         season: Number(season) || null,
         episode: Number(episode) || null
       }),
@@ -617,11 +620,12 @@ async function handleSearchFansubs(query, season, episode) {
   }
   const exactImdbId = resolvedIds?.imdb_id || null;
 
-  // One Subdivx call per episode. The bridge tries the canonical title first and
-  // picks the episode from the pack at download time, so it does not need the
-  // per-query loop below.
+  // One Subdivx call per episode. The bridge tries the candidate titles in the
+  // order sent and picks the episode from the pack at download time, so it does
+  // not need the per-query loop below.
+  const subdivxTitles = buildSubdivxTitles(query, romajiTitle, animeToshoTitle);
   const subdivxPromise = subdivxConfigured
-    ? searchSubdivx(settings, romajiTitle || animeToshoTitle || query, season, episode)
+    ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles)
     : null;
 
   const combined = [];

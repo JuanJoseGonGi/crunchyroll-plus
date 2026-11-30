@@ -8,14 +8,17 @@ import zipfile
 
 from subdivx import (
     SubtitleNotFound,
+    TitleCache,
     UnsupportedArchive,
     build_queries,
     classify_search,
     extract_season_episode,
     extract_subtitle,
     format_for_name,
+    normalize_titles,
     parse_ajax_items,
     parse_version_suffix,
+    plan_search_attempts,
     score_item,
     select_subtitle_file,
 )
@@ -161,6 +164,78 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(format_for_name("x.vtt"), "vtt")
         self.assertEqual(format_for_name("x", WEBVTT), "vtt")
         self.assertEqual(format_for_name("x", ASS), "ass")
+
+
+class TitleCandidateTests(unittest.TestCase):
+    def test_normalize_titles_dedupes_and_caps(self):
+        self.assertEqual(
+            normalize_titles(["Frieren", "Frieren", "Sousou.no.Frieren", "", None, "Sousou no Frieren"]),
+            ["Frieren", "Sousou no Frieren"],
+        )
+        # Subdivx stores series without a year, so the year variant collapses too.
+        self.assertEqual(normalize_titles(["Sousou no Frieren (2026)", "Sousou no Frieren"]), ["Sousou no Frieren"])
+        self.assertEqual(normalize_titles(["a", "b", "c", "d", "e"]), ["a", "b", "c", "d"])
+        self.assertEqual(normalize_titles([]), [])
+
+    def test_plan_orders_the_base_title_first(self):
+        attempts = plan_search_attempts(["Sousou no Frieren"], 1, 1, max_queries=2, max_attempts=4)
+        self.assertEqual(
+            [(item["title"], item["query"]) for item in attempts],
+            [("Sousou no Frieren", "Sousou no Frieren"), ("Sousou no Frieren", "Sousou no Frieren S01E01")],
+        )
+
+    def test_plan_gives_every_candidate_a_chance(self):
+        # The regression this pins: one wide ladder on the first title must not
+        # starve the fallback titles the extension sent on purpose.
+        attempts = plan_search_attempts(
+            ["Frieren", "Sousou no Frieren", "Frieren Beyond Journeys End"], 1, 1, max_queries=4, max_attempts=4
+        )
+        titles = [item["title"] for item in attempts]
+        self.assertEqual(titles[0], "Frieren")
+        self.assertEqual(set(titles), {"Frieren", "Sousou no Frieren", "Frieren Beyond Journeys End"})
+        self.assertEqual(len(attempts), 4)
+        self.assertEqual(attempts[-1]["query"], "Frieren Beyond Journeys End")
+
+    def test_plan_without_season_tries_each_title_once(self):
+        attempts = plan_search_attempts(["Frieren", "Sousou no Frieren"], None, None, max_queries=2, max_attempts=4)
+        self.assertEqual([item["query"] for item in attempts], ["Frieren", "Sousou no Frieren"])
+
+    def test_plan_honours_the_hard_attempt_cap(self):
+        attempts = plan_search_attempts(["a", "b", "c"], 1, 1, max_queries=4, max_attempts=1)
+        self.assertEqual([item["query"] for item in attempts], ["a"])
+        self.assertEqual(plan_search_attempts([], 1, 1), [])
+
+
+class TitleCacheTests(unittest.TestCase):
+    def test_remembers_the_winning_title(self):
+        cache = TitleCache(ttl=100, max_entries=2, clock=lambda: 1000.0)
+        cache.put("Frieren", "Sousou no Frieren")
+        self.assertEqual(cache.get("frieren"), "Sousou no Frieren")
+        self.assertIsNone(cache.get("unknown"))
+
+    def test_expires_after_the_ttl(self):
+        now = [1000.0]
+        cache = TitleCache(ttl=100, max_entries=4, clock=lambda: now[0])
+        cache.put("Frieren", "Sousou no Frieren")
+        now[0] += 99
+        self.assertEqual(cache.get("Frieren"), "Sousou no Frieren")
+        now[0] += 2
+        self.assertIsNone(cache.get("Frieren"))
+
+    def test_evicts_the_least_recently_used(self):
+        cache = TitleCache(ttl=1000, max_entries=2, clock=lambda: 1000.0)
+        cache.put("a", "alpha")
+        cache.put("b", "beta")
+        cache.get("a")
+        cache.put("c", "gamma")
+        self.assertEqual(cache.get("a"), "alpha")
+        self.assertIsNone(cache.get("b"))
+        self.assertEqual(cache.get("c"), "gamma")
+
+    def test_does_not_store_identity_mappings(self):
+        cache = TitleCache(ttl=100, max_entries=4, clock=lambda: 1000.0)
+        cache.put("Frieren", "frieren")
+        self.assertIsNone(cache.get("Frieren"))
 
 
 WEBVTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n"
