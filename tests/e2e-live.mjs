@@ -169,7 +169,7 @@ async function runLocalMv3ExtensionTests() {
   fs.rmSync(LOCAL_PROFILE_DIR, { recursive: true, force: true });
   fs.mkdirSync(LOCAL_PROFILE_DIR, { recursive: true });
 
-  const session = await launchChromeWithExtension({ userDataDir: LOCAL_PROFILE_DIR, headless: true });
+  const session = await launchChromeWithExtension({ userDataDir: LOCAL_PROFILE_DIR, headless: !isHeaded });
   try {
     // Wait briefly for MV3 service worker to register
     let sw = null;
@@ -272,16 +272,23 @@ async function runLocalMv3ExtensionTests() {
         // Warm the client tab first, the way the player does on episode load.
         await chrome.runtime.sendMessage({ type: 'SUBDIVX_PREPARE' });
         const deadline = Date.now() + 90000;
+        let ready = false;
         while (Date.now() < deadline) {
           const [tab] = await chrome.tabs.query({ url: 'https://www.subdivx.com/*' });
           if (tab) {
             try {
               const state = await chrome.tabs.sendMessage(tab.id, { type: 'SUBDIVX_STATE' });
-              if (state?.ready) break;
+              if (state?.ready) {
+                ready = true;
+                break;
+              }
             } catch {}
           }
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
+        // Turnstile needs a visible browser; in headless it never clears, so the
+        // honest outcome is a skip with the reason, not a failed assertion.
+        if (!ready) return { skipped: true, reason: 'subdivx.com challenge needs a visible browser: run with --headed' };
         const search = await chrome.runtime.sendMessage({
           type: 'SEARCH_FANSUBS',
           query: 'Sousou no Frieren',
