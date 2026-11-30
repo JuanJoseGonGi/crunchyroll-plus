@@ -4,3 +4,7 @@ tests/screenshots/
 
 .agents/
 skills-lock.json
+tools/subdivx-bridge/.env
+tools/subdivx-bridge/.venv/
+__pycache__/
+*.pyc

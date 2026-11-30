@@ -1,0 +1,10 @@
+services:
+  subdivx-bridge:
+    build: .
+    ports:
+      - "8787:8787"
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+    shm_size: "1gb"
