@@ -67,20 +67,13 @@ function bindSettingsToUI() {
   for (const fieldId of [
     'subdlApiKey',
     'openSubtitlesApiKey',
-    'communityApiUrl',
-    'subdivxBridgeUrl',
-    'subdivxBridgeToken'
+    'communityApiUrl'
   ]) {
     const el = document.getElementById(fieldId);
     if (!el) continue;
     el.value = currentSettings[fieldId] || '';
     el.addEventListener('change', () => {
-      const value = el.value.trim();
-      if (fieldId === 'subdivxBridgeUrl') {
-        ensureBridgePermission(value);
-        refreshSubdivxStatus();
-      }
-      savePartial({ [fieldId]: value });
+      savePartial({ [fieldId]: el.value.trim() });
     });
   }
 
@@ -99,10 +92,6 @@ function subdivxLabel(key, fallback) {
 async function refreshSubdivxStatus() {
   const el = document.getElementById('subdivxStatus');
   if (!el) return;
-  if (String(currentSettings.subdivxBridgeUrl || '').trim()) {
-    el.textContent = subdivxLabel('subdivxStatusBridge', 'Bridge propio configurado');
-    return;
-  }
   let open = false;
   try {
     open = (await chrome.tabs.query({ url: 'https://www.subdivx.com/*' })).length > 0;
@@ -165,19 +154,6 @@ async function refreshSubdivxStatus() {
     minRatingVal.textContent = Number(minRatingEl.value).toFixed(1);
     savePartial({ defaultMinRating: Number(minRatingEl.value) });
   });
-}
-
-async function ensureBridgePermission(rawUrl) {
-  if (!rawUrl || !chrome.permissions?.request) return;
-  try {
-    const url = new URL(rawUrl);
-    // Chrome match patterns ignore ports; a pattern with :8787 is rejected.
-    const origin = `${url.protocol}//${url.hostname}/*`;
-    const granted = await chrome.permissions.contains({ origins: [origin] });
-    if (!granted) await chrome.permissions.request({ origins: [origin] });
-  } catch {
-    // The background fetch will report a clear error if the origin stays denied.
-  }
 }
 
 async function savePartial(partial) {

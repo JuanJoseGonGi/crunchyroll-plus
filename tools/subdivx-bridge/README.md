@@ -1,4 +1,8 @@
-# Subdivx bridge
+# Subdivx bridge (retired)
+
+> **Retired (2026-11-30).** The extension now runs this protocol in the user's own browser
+> (`src/subdivx-client.js`), so this service is not needed and is disabled. The code and its
+> tests stay as a reference and as a fallback for non-extension use.
 
 Optional companion service for the **Subdivx** fansub source. The extension
 never talks to `subdivx.com` directly: Subdivx sits behind Cloudflare Turnstile,

@@ -6,15 +6,7 @@ import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from
 import { resolveIdsFromAniList } from './anime-id-map.js';
 import { fetchAnimeToshoMetadata } from './animetosho-metadata.js';
 import { SEARCH_TTL_MS, cacheGet, cachePut, searchCacheKey } from './subdivx-cache.js';
-import {
-  bridgeAuthHeaders,
-  bridgeBaseUrl,
-  buildSubdivxSeriesKey,
-  buildSubdivxTitles,
-  mapSubdivxItem,
-  normalizeSubdivxDownload,
-  subdivxCacheKey
-} from './subdivx-bridge.js';
+import { mapSubdivxItem, normalizeSubdivxDownload, subdivxCacheKey } from './subdivx-bridge.js';
 import { fetchAnimeGlossary, translateWithContextWindow } from './context-translator.js';
 
 const DEFAULT_SETTINGS = {
@@ -30,8 +22,6 @@ const DEFAULT_SETTINGS = {
   subdlApiKey: '',
   openSubtitlesApiKey: '',
   communityApiUrl: '',
-  subdivxBridgeUrl: '',
-  subdivxBridgeToken: '',
   subtitleFontSize: 22,
   subtitleBgOpacity: 0.72,
 
@@ -138,6 +128,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'SUBMIT_COMMUNITY_VOTE':
       handleSubmitCommunityVote(message.payload).then(sendResponse);
       return true;
+
+    case 'SUBDIVX_PREPARE':
+      prepareSubdivx();
+      sendResponse({ ok: true });
+      return false;
 
     case 'SEARCH_FANSUBS':
       handleSearchFansubs(message.query, message.season, message.episode)
@@ -497,28 +492,42 @@ function withTimeout(promise, ms) {
 // configured bridge URL still wins, which keeps the old path available.
 
 const SUBDIVX_ORIGIN = 'https://www.subdivx.com/';
-const SUBDIVX_TAB_WAIT_MS = 25000;
+const SUBDIVX_TAB_WAIT_MS = 45000;
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Waits until the tab is actually past Cloudflare, not merely injected: a
+// challenged tab answers, but every request from it would fail. Cloudflare needs
+// the tab to be visible to finish on its own, so a challenge surfaces the tab
+// once and the user can clear it by hand if it still asks for a click.
 async function subdivxTabId() {
   const [existing] = await chrome.tabs.query({ url: 'https://www.subdivx.com/*' });
-  if (existing?.id) return existing.id;
-
-  const tab = await chrome.tabs.create({ url: SUBDIVX_ORIGIN, active: false });
+  const tabId = existing?.id ?? (await chrome.tabs.create({ url: SUBDIVX_ORIGIN, active: false })).id;
   const deadline = Date.now() + SUBDIVX_TAB_WAIT_MS;
+  let surfaced = false;
+
   while (Date.now() < deadline) {
     try {
-      const state = await chrome.tabs.sendMessage(tab.id, { type: 'SUBDIVX_STATE' });
-      if (state?.ok) return tab.id;
+      const state = await chrome.tabs.sendMessage(tabId, { type: 'SUBDIVX_STATE' });
+      if (state?.ok && state.ready) return tabId;
+      if (state?.ok && state.challenged && !surfaced) {
+        await chrome.tabs.update(tabId, { active: true });
+        surfaced = true;
+      }
     } catch {
       // the content script is not ready yet
     }
-    await delay(400);
+    await delay(500);
   }
-  return tab.id;
+  return tabId;
+}
+
+// Warming is the whole trick: by the time the user opens the subtitle menu the
+// tab is already solved, so the search does not pay a 25-40 s challenge.
+function prepareSubdivx() {
+  subdivxTabId().catch(() => {});
 }
 
 async function subdivxClientSend(message) {
@@ -563,91 +572,12 @@ async function downloadSubdivxClient(item) {
   return normalizeSubdivxDownload(result);
 }
 
-async function searchSubdivx(settings, query, season, episode, titles = [], seriesKey = null) {
-  const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
-  if (!base) return searchSubdivxClient(query, season, episode);
-
-  const candidates = buildSubdivxTitles(titles.length ? titles : [query]);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 240000);
-  try {
-    const resp = await fetch(`${base}/subtitles/search`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...bridgeAuthHeaders(settings.subdivxBridgeToken)
-      },
-      body: JSON.stringify({
-        query,
-        titles: candidates,
-        seriesKey,
-        season: Number(season) || null,
-        episode: Number(episode) || null
-      }),
-      signal: controller.signal
-    });
-    if (!resp.ok) {
-      let detail = '';
-      try {
-        detail = (await resp.json()).error || '';
-      } catch {
-        // ignore
-      }
-      throw new Error(`Subdivx bridge HTTP ${resp.status}${detail ? `: ${detail}` : ''}`);
-    }
-    const data = await resp.json();
-    if (data?.ok === false) {
-      throw new Error(data.error || `Subdivx bridge error (${data.code || 'unknown'})`);
-    }
-    return (data.subtitles || [])
-      .map((item) => mapSubdivxItem(item, query, season, episode))
-      .filter(Boolean);
-  } catch (err) {
-    if (err?.name === 'AbortError') throw new Error('Subdivx bridge timed out');
-    throw err;
-  } finally {
-    clearTimeout(timeout);
-  }
+async function searchSubdivx(query, season, episode) {
+  return searchSubdivxClient(query, season, episode);
 }
 
-async function downloadSubdivxSubtitle(settings, item) {
-  const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
-  if (!base) return downloadSubdivxClient(item);
-
-  const rawId = item.subdivxId ?? String(item.id || '').replace(/^subdivx:/, '');
-  if (!rawId) throw new Error('Invalid Subdivx item');
-
-  const params = new URLSearchParams();
-  const season = item.requestedSeason ?? item.season;
-  const episode = item.requestedEpisode ?? item.episode;
-  if (season) params.set('season', String(season));
-  if (episode) params.set('episode', String(episode));
-  const suffix = params.toString() ? `?${params.toString()}` : '';
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 180000);
-  try {
-    const resp = await fetch(`${base}/subtitles/${encodeURIComponent(rawId)}/download${suffix}`, {
-      headers: { Accept: 'application/json', ...bridgeAuthHeaders(settings.subdivxBridgeToken) },
-      signal: controller.signal
-    });
-    if (!resp.ok) {
-      let detail = '';
-      try {
-        detail = (await resp.json()).error || '';
-      } catch {
-        // ignore
-      }
-      throw new Error(`Subdivx download HTTP ${resp.status}${detail ? `: ${detail}` : ''}`);
-    }
-    return normalizeSubdivxDownload(await resp.json());
-  } catch (err) {
-    if (err?.name === 'AbortError') throw new Error('Subdivx download timed out');
-    throw err;
-  } finally {
-    clearTimeout(timeout);
-  }
+async function downloadSubdivxSubtitle(item) {
+  return downloadSubdivxClient(item);
 }
 
 async function handleSearchFansubs(query, season, episode) {
@@ -698,14 +628,7 @@ async function handleSearchFansubs(query, season, episode) {
   // One Subdivx call per episode. The bridge tries the candidate titles in the
   // order sent and picks the episode from the pack at download time, so it does
   // not need the per-query loop below.
-  const subdivxTitles = buildSubdivxTitles(query, romajiTitle, animeToshoTitle);
-  // The bridge caches the winning title per series; without a stable series id it
-  // refuses to cache, because two shows sharing a query string must not collide.
-  const subdivxSeriesKey = buildSubdivxSeriesKey(anilistId, resolvedIds?.imdb_id, animeTosho?.anidbId);
-  const isBridgeConfigured = Boolean(bridgeBaseUrl(settings.subdivxBridgeUrl));
-  const subdivxPromise = subdivxConfigured
-    ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles, subdivxSeriesKey)
-    : null;
+  const subdivxPromise = subdivxConfigured ? searchSubdivx(query, season, episode) : null;
 
   const combined = [];
   const seenIds = new Set();
@@ -757,16 +680,9 @@ async function handleSearchFansubs(query, season, episode) {
     const hasExact = combined.some(
       (x) => !x.isAi && (!episode || Number(x.episode) === Number(episode))
     );
-    // The client path may have to open its tab first, so it gets a longer grace
-    // than a warm bridge; a configured bridge keeps the tight window.
-    const graceMs = isBridgeConfigured
-      ? hasExact
-        ? 8000
-        : 90000
-      : hasExact
-        ? 20000
-        : 90000;
-    const settled = await withTimeout(subdivxPromise, graceMs);
+    // The client path opens its own tab on first use, so it gets a longer grace
+    // than the old warm bridge did.
+    const settled = await withTimeout(subdivxPromise, hasExact ? 20000 : 90000);
     if (settled.status === 'fulfilled') {
       for (const item of settled.value) {
         if (!matchesRequestedEpisode(item, season, episode)) continue;

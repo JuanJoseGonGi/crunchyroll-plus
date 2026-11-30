@@ -20,10 +20,20 @@ Licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (free for
 
 Third-party files in `vendor/libass/` retain their original licenses (see `vendor/libass/COPYRIGHT`).
 
-## Subdivx bridge (optional)
+## Subdivx (no setup)
 
-Subdivx is behind Cloudflare Turnstile and Chrome cannot pass it reliably. Subdivx
-is therefore opt-in through a small companion service in `tools/subdivx-bridge/`
-that runs Camoufox behind a residential proxy and exposes a JSON API. Configure
-its URL and token in the popup; leave them empty to skip Subdivx entirely. The
-bridge returns subtitle text and stores nothing. See `tools/subdivx-bridge/README.md`.
+Subdivx sits behind Cloudflare Turnstile, which a Chrome service worker cannot
+pass: it has no page in which to solve the challenge. The extension therefore does
+the work **in your own browser**: on an episode page it warms a `subdivx.com` tab
+in the background, runs the same three requests Subdivx's frontend runs, and
+unzips the subtitle in place. Nothing is proxied, there is no token, and no
+server of ours is involved.
+
+The first visit may show that tab for a few seconds while Turnstile clears (it
+usually solves itself); if it ever asks for a click, the tab is surfaced so you
+can clear it once. After that the clearance cookie keeps searches silent, and an
+episode's results are cached locally for six hours.
+
+Subdivx only appears for a Spanish target language. `tools/subdivx-bridge/` still
+holds the older self-hosted companion service; it is no longer required, it is
+switched off, and it is kept only as a reference.

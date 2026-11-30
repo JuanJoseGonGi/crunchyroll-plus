@@ -882,6 +882,14 @@
   }
 
   async function prefetchEpisodeFansubs() {
+    // Subdivx runs in the user's own browser: warm its tab while the episode
+    // loads, so opening the subtitle menu does not pay a Cloudflare challenge.
+    try {
+      chrome.runtime.sendMessage({ type: 'SUBDIVX_PREPARE' }, () => void chrome.runtime.lastError);
+    } catch {
+      // the worker may not be listening yet
+    }
+
     const info = episodeInfo || (await refreshEpisodeInfo());
     if (!info?.seriesTitle) return;
     const sig = `${info.seriesTitle}|${info.season || ''}|${info.episode || ''}`;

@@ -1,5 +1,9 @@
 # Plan: Subdivx provider + AnimeTosho metadata
 
+> **Superseded (2026-11-30).** The bridge this plan built was replaced by the client path
+> in `docs/plans/subdivx-client-scraping/plan.md`; it is retired and switched off. This
+> document stays as the record of what was measured and reviewed.
+
 - research: docs/plans/subdivx-animetosho/research.md
 - date: 2026-11-30
 - commit: 4a3c67c + working tree

@@ -66,7 +66,7 @@ popup ──▶ background (SW)
 | C4 | Background: gestor de pestaña (abrir/reutilizar/cerrar), búsqueda y descarga por mensajes | S2 | hecho |
 | C5 | Caché local IndexedDB por `(id, temporada, episodio)` | S3 | hecho |
 | C6 | Popup y manifest: fuera URL/token, estado de Subdivx, permiso de host | S4 | hecho |
-| C7 | Prueba real: e2e contra subdivx.com con la extensión cargada | S5 | pendiente |
+| C7 | Prueba real: e2e contra subdivx.com con la extensión cargada | S5 | en curso |
 | C8 | Retirar el bridge del camino de ejecución; dejarlo en `tools/` como respaldo documentado | S4 | hecho |
 
 ## Specs
@@ -105,3 +105,17 @@ popup ──▶ background (SW)
 - Nota operativa que costó varias rondas: al iterar sobre un service worker MV3 cargado con
   `--load-extension`, Chrome cachea el script en `<perfil>/Default/Service Worker`; hay que borrar
   ese directorio o subir la versión del manifest, o se ejecuta código viejo sin ningún aviso.
+
+### Calentamiento de la pestaña (aprendido en C7)
+
+La primera búsqueda no puede pagar Turnstile dentro de la ventana de gracia: la pestaña
+recién creada cae en el desafío y tarda ~26 s en resolverlo sola. Por eso:
+
+- `subdivxTabId()` espera a que el estado sea `ready`, no solo a que el content script
+  responda, y si detecta desafío **activa la pestaña** una vez (Cloudflare necesita una pestaña
+  visible para terminar; si pide un clic, el usuario lo da ahí).
+- El player envía `SUBDIVX_PREPARE` al cargar el episodio, así que cuando el usuario abre el
+  menú de subtítulos la pestaña ya está resuelta y la búsqueda cuesta ~1 s.
+
+Ese es el reparto correcto: el coste único (26 s) se paga mientras el episodio carga, no cuando
+el usuario busca.

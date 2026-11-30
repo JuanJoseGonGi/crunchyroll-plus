@@ -13,12 +13,6 @@ import {
   resetAnimeToshoMetadataCache
 } from '../src/animetosho-metadata.js';
 import {
-  bridgeAuthHeaders,
-  bridgeBaseUrl,
-  buildSubdivxQueries,
-  buildSubdivxSeriesKey,
-  buildSubdivxTitles,
-  isSubdivxConfigured,
   mapSubdivxItem,
   normalizeSubdivxDownload,
   subdivxCacheKey
@@ -88,38 +82,6 @@ function testNormalizeMetadataTitle() {
   assert.equal(normalizeMetadataTitle('Sousou no Frieren (2026)'), 'sousou no frieren 2026');
 }
 
-function testSubdivxQueries() {
-  assert.deepEqual(buildSubdivxQueries('Sousou no Frieren', 1, 1), [
-    'Sousou no Frieren S01E01',
-    'Sousou no Frieren 1x01',
-    'Sousou no Frieren S01',
-    'Sousou no Frieren'
-  ]);
-  assert.deepEqual(buildSubdivxQueries('Sousou.no.Frieren', null, null), ['Sousou no Frieren']);
-  assert.deepEqual(buildSubdivxQueries('   ', 1, 1), []);
-}
-
-function testSubdivxTitles() {
-  assert.deepEqual(buildSubdivxTitles('Frieren', 'Sousou no Frieren', null), ['Frieren', 'Sousou no Frieren']);
-  assert.deepEqual(buildSubdivxTitles('Frieren', 'frieren', '  FRIEREN  '), ['Frieren']);
-  assert.deepEqual(buildSubdivxTitles('  Frieren..  ', '', undefined), ['Frieren']);
-  assert.deepEqual(buildSubdivxTitles('a', 'b', 'c', 'd', 'e'), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(buildSubdivxTitles(null, '', '   '), []);
-}
-
-function testSubdivxSeriesKey() {
-  assert.equal(buildSubdivxSeriesKey(18886, 'tt1234567'), 'anilist:18886');
-  assert.equal(buildSubdivxSeriesKey(null, 'tt1234567'), 'imdb:tt1234567');
-  assert.equal(buildSubdivxSeriesKey(0, '  tt1234567  '), 'imdb:tt1234567');
-  assert.equal(buildSubdivxSeriesKey(null, null), null);
-  assert.equal(buildSubdivxSeriesKey('', '   '), null);
-  // AniDB survives an AniList outage; IMDb ids are strings, not sentinel 0.
-  assert.equal(buildSubdivxSeriesKey(null, null, 18886), 'anidb:18886');
-  assert.equal(buildSubdivxSeriesKey(18886, 'tt1', 18886), 'anilist:18886');
-  assert.equal(buildSubdivxSeriesKey(null, '0', '0'), null);
-  assert.equal(buildSubdivxSeriesKey(null, 'tt9', 0), 'imdb:tt9');
-}
-
 function testSubdivxMapping() {
   const item = mapSubdivxItem(
     {
@@ -178,14 +140,6 @@ function testSubdivxDownloadNormalization() {
   assert.throws(() => normalizeSubdivxDownload({ ok: true, text: '   ' }), /empty subtitle/);
 }
 
-function testBridgeSettingsHelpers() {
-  assert.equal(isSubdivxConfigured({ subdivxBridgeUrl: 'http://127.0.0.1:8787' }), true);
-  assert.equal(isSubdivxConfigured({ subdivxBridgeUrl: '   ' }), false);
-  assert.equal(bridgeBaseUrl('https://subdivx.example.com///'), 'https://subdivx.example.com');
-  assert.deepEqual(bridgeAuthHeaders('secret'), { Authorization: 'Bearer secret' });
-  assert.deepEqual(bridgeAuthHeaders(''), {});
-}
-
 async function run() {
   testParseFixture();
   console.log('PASS: AnimeTosho fixture parser');
@@ -199,23 +153,11 @@ async function run() {
   testNormalizeMetadataTitle();
   console.log('PASS: AnimeTosho title normalization');
 
-  testSubdivxQueries();
-  console.log('PASS: Subdivx query builder');
-
-  testSubdivxTitles();
-  console.log('PASS: Subdivx title candidates');
-
-  testSubdivxSeriesKey();
-  console.log('PASS: Subdivx series key');
-
   testSubdivxMapping();
   console.log('PASS: Subdivx item mapping');
 
   testSubdivxDownloadNormalization();
   console.log('PASS: Subdivx download normalization');
-
-  testBridgeSettingsHelpers();
-  console.log('PASS: Subdivx bridge settings helpers');
 
   console.log('All fansub-provider tests passed.');
 }

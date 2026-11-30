@@ -234,19 +234,20 @@ async function runLocalMv3ExtensionTests() {
     await new Promise((r) => setTimeout(r, 500));
     const popupShot = await session.saveShot('popup.png');
 
-    const bridgeFields = await session.evalJs(`(() => {
+    // Subdivx needs no configuration now: the popup states it and offers no fields.
+    const subdivxUi = await session.evalJs(`(() => {
       const content = document.querySelector('.content');
       if (content) content.scrollTop = content.scrollHeight;
-      const url = document.getElementById('subdivxBridgeUrl');
-      const token = document.getElementById('subdivxBridgeToken');
+      const status = document.getElementById('subdivxStatus');
       return {
-        hasUrl: Boolean(url),
-        hasToken: Boolean(token),
-        placeholder: url?.placeholder || null,
-        visible: Boolean(url && url.getBoundingClientRect().height > 0)
+        hasStatus: Boolean(status),
+        text: (status?.textContent || '').trim() || null,
+        hasBridgeFields: Boolean(
+          document.getElementById('subdivxBridgeUrl') || document.getElementById('subdivxBridgeToken')
+        )
       };
     })()`);
-    const popupBridgeShot = await session.saveShot('popup-subdivx.png');
+    const popupSubdivxShot = await session.saveShot('popup-subdivx.png');
 
     const uiCheck = await session.evalJs(`(async () => {
       const badge = document.getElementById('activeProfileBadge').textContent.trim();
@@ -262,66 +263,48 @@ async function runLocalMv3ExtensionTests() {
       return { badge, countBefore, step1Label, countAfterStep1, countAfterStep2 };
     })()`);
 
-    // 3. Optional Subdivx bridge. Run a loopback tunnel to the real bridge first:
-    //    ssh -L 8787:100.65.153.64:8787 asgard
-    //    SUBDIVX_BRIDGE_TOKEN=... node tests/e2e-live.mjs --local
-    const subdivxBridgeUrl = (process.env.SUBDIVX_BRIDGE_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
-    const subdivxBridgeToken = process.env.SUBDIVX_BRIDGE_TOKEN || '';
-    let subdivxCheck = { skipped: true, reason: 'bridge health check failed' };
+    // 3. Subdivx client path: no bridge and no token. The worker opens its own
+    //    subdivx.com tab, and the first run may have to clear Cloudflare
+    //    Turnstile, so the search can take tens of seconds before it is warm.
+    let subdivxCheck = { skipped: true, reason: 'not run' };
     try {
-      const health = await fetch(`${subdivxBridgeUrl}/health`).then((r) => (r.ok ? r.json() : null));
-      if (health?.ok) {
-        // Warm the Cloudflare session before the extension search. A cold bridge
-        // can spend 20-40 s re-solving; the product's 8 s grace only applies once
-        // another provider already has the exact episode.
-        await fetch(`${subdivxBridgeUrl}/subtitles/search`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(subdivxBridgeToken ? { Authorization: `Bearer ${subdivxBridgeToken}` } : {})
-          },
-          body: JSON.stringify({ query: 'Sousou no Frieren', season: 1, episode: 1 })
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
-
-        subdivxCheck = await session.evalJs(`(async () => {
-          await chrome.runtime.sendMessage({
-            type: 'SAVE_SETTINGS',
-            settings: {
-              subdivxBridgeUrl: ${JSON.stringify(subdivxBridgeUrl)},
-              subdivxBridgeToken: ${JSON.stringify(subdivxBridgeToken)}
-            }
-          });
-          const search = await chrome.runtime.sendMessage({
-            type: 'SEARCH_FANSUBS',
-            query: 'Sousou no Frieren',
-            season: 1,
-            episode: 1
-          });
-          const item = (search?.subtitles || []).find((entry) => entry.provider === 'subdivx');
-          if (!item) {
-            return {
-              ok: false,
-              providerCounts: (search?.subtitles || []).reduce((acc, entry) => {
-                acc[entry.provider] = (acc[entry.provider] || 0) + 1;
-                return acc;
-              }, {}),
-              providers: search?.providers || [],
-              warnings: search?.warnings || [],
-              error: search?.error || null
-            };
+      subdivxCheck = await session.evalJs(`(async () => {
+        // Warm the client tab first, the way the player does on episode load.
+        await chrome.runtime.sendMessage({ type: 'SUBDIVX_PREPARE' });
+        const deadline = Date.now() + 90000;
+        while (Date.now() < deadline) {
+          const [tab] = await chrome.tabs.query({ url: 'https://www.subdivx.com/*' });
+          if (tab) {
+            try {
+              const state = await chrome.tabs.sendMessage(tab.id, { type: 'SUBDIVX_STATE' });
+              if (state?.ready) break;
+            } catch {}
           }
-          const download = await chrome.runtime.sendMessage({ type: 'DOWNLOAD_FANSUB', item });
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        const search = await chrome.runtime.sendMessage({
+          type: 'SEARCH_FANSUBS',
+          query: 'Sousou no Frieren',
+          season: 1,
+          episode: 1
+        });
+        const item = (search?.subtitles || []).find((entry) => entry.provider === 'subdivx');
+        if (!item) {
           return {
-            ok: Boolean(download?.ok && (download?.text || '').length > 100),
-            item: { id: item.id, name: item.name, isPack: item.isPack, episode: item.episode },
-            filename: download?.filename || null,
-            textLength: (download?.text || '').length,
-            health: ${JSON.stringify(health)}
+            ok: false,
+            providers: search?.providers || [],
+            warnings: search?.warnings || [],
+            total: (search?.subtitles || []).length
           };
-        })()`);
-      }
+        }
+        const download = await chrome.runtime.sendMessage({ type: 'DOWNLOAD_FANSUB', item });
+        return {
+          ok: Boolean(download?.ok && (download?.text || '').length > 100),
+          item: { id: item.id, name: item.name, isPack: item.isPack },
+          filename: download?.filename || null,
+          textLength: (download?.text || '').length
+        };
+      })()`);
     } catch (err) {
       subdivxCheck = { skipped: true, reason: err.message };
     }
@@ -336,8 +319,8 @@ async function runLocalMv3ExtensionTests() {
           profileCheck,
           uiCheck,
           popupShot,
-          popupBridgeShot,
-          bridgeFields,
+          popupSubdivxShot,
+          subdivxUi,
           subdivxCheck
         },
         null,
@@ -355,13 +338,13 @@ async function runLocalMv3ExtensionTests() {
     if (uiCheck.badge !== 'ProfileA' || uiCheck.countBefore !== '1' || uiCheck.step1Label !== 'Confirm?' || uiCheck.countAfterStep1 !== '1' || uiCheck.countAfterStep2 !== '0') {
       failures.push(`Popup UI / 2-step clear failed: ${JSON.stringify(uiCheck)}`);
     }
-    if (!bridgeFields.hasUrl || !bridgeFields.hasToken || !bridgeFields.visible) {
-      failures.push(`Subdivx bridge fields missing from the popup: ${JSON.stringify(bridgeFields)}`);
+    if (!subdivxUi.hasStatus || subdivxUi.hasBridgeFields) {
+      failures.push(`Subdivx popup shows configuration fields instead of a status: ${JSON.stringify(subdivxUi)}`);
     }
     if (subdivxCheck.skipped) {
       console.log(`SUBDIVX SKIPPED: ${subdivxCheck.reason}`);
     } else if (!subdivxCheck.ok) {
-      failures.push(`Subdivx bridge search/download failed: ${JSON.stringify(subdivxCheck)}`);
+      failures.push(`Subdivx client search/download failed: ${JSON.stringify(subdivxCheck)}`);
     }
 
     if (failures.length > 0) {
