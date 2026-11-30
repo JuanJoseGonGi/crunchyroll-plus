@@ -10,7 +10,6 @@ import {
   bridgeBaseUrl,
   buildSubdivxSeriesKey,
   buildSubdivxTitles,
-  isSubdivxConfigured,
   mapSubdivxItem,
   normalizeSubdivxDownload,
   subdivxCacheKey
@@ -491,9 +490,71 @@ function withTimeout(promise, ms) {
   ]);
 }
 
+// --- Subdivx client transport -------------------------------------------------
+// No bridge and no backend: a content script on subdivx.com does the work in the
+// user's own browser, so there is no proxy, no token and no shared secret. A
+// configured bridge URL still wins, which keeps the old path available.
+
+const SUBDIVX_ORIGIN = 'https://www.subdivx.com/';
+const SUBDIVX_TAB_WAIT_MS = 25000;
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function subdivxTabId() {
+  const [existing] = await chrome.tabs.query({ url: 'https://www.subdivx.com/*' });
+  if (existing?.id) return existing.id;
+
+  const tab = await chrome.tabs.create({ url: SUBDIVX_ORIGIN, active: false });
+  const deadline = Date.now() + SUBDIVX_TAB_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const state = await chrome.tabs.sendMessage(tab.id, { type: 'SUBDIVX_STATE' });
+      if (state?.ok) return tab.id;
+    } catch {
+      // the content script is not ready yet
+    }
+    await delay(400);
+  }
+  return tab.id;
+}
+
+async function subdivxClientSend(message) {
+  const tabId = await subdivxTabId();
+  let result;
+  try {
+    result = await chrome.tabs.sendMessage(tabId, message);
+  } catch (err) {
+    throw new Error(`Subdivx tab unavailable: ${err?.message || err}`);
+  }
+  if (result?.ok === false && result.challenged) {
+    throw new Error('Subdivx wants a verification click; open the subdivx.com tab once');
+  }
+  return result;
+}
+
+async function searchSubdivxClient(query, season, episode) {
+  const result = await subdivxClientSend({ type: 'SUBDIVX_SEARCH', query, season, episode });
+  if (!result?.ok) throw new Error(result?.error || 'Subdivx search failed');
+  return (result.items || []).map((item) => mapSubdivxItem(item, query, season, episode)).filter(Boolean);
+}
+
+async function downloadSubdivxClient(item) {
+  const rawId = item.subdivxId ?? String(item.id || '').replace(/^subdivx:/, '');
+  if (!rawId) throw new Error('Invalid Subdivx item');
+  const result = await subdivxClientSend({
+    type: 'SUBDIVX_DOWNLOAD',
+    id: rawId,
+    season: item.requestedSeason ?? item.season ?? null,
+    episode: item.requestedEpisode ?? item.episode ?? null
+  });
+  return normalizeSubdivxDownload(result);
+}
+
 async function searchSubdivx(settings, query, season, episode, titles = [], seriesKey = null) {
   const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
-  if (!base) return [];
+  if (!base) return searchSubdivxClient(query, season, episode);
 
   const candidates = buildSubdivxTitles(titles.length ? titles : [query]);
   const controller = new AbortController();
@@ -541,7 +602,7 @@ async function searchSubdivx(settings, query, season, episode, titles = [], seri
 
 async function downloadSubdivxSubtitle(settings, item) {
   const base = bridgeBaseUrl(settings.subdivxBridgeUrl);
-  if (!base) throw new Error('Subdivx bridge is not configured');
+  if (!base) return downloadSubdivxClient(item);
 
   const rawId = item.subdivxId ?? String(item.id || '').replace(/^subdivx:/, '');
   if (!rawId) throw new Error('Invalid Subdivx item');
@@ -587,10 +648,9 @@ async function handleSearchFansubs(query, season, episode) {
   const providers = ['OpenSubtitles', 'Addic7ed'];
   if (subdlKey) providers.push('SubDL');
   if (osKey) providers.push('OpenSubtitles API');
-  // Subdivx is Spanish-only; never offer Spanish results when the user asked
-  // for another target language.
-  const subdivxConfigured =
-    isSubdivxConfigured(settings) && String(settings.targetLanguage || 'es').toLowerCase().startsWith('es');
+  // Subdivx is Spanish-only; any other target language filters it out. It needs
+  // no configuration: the client path uses the user's own browser.
+  const subdivxConfigured = String(settings.targetLanguage || 'es').toLowerCase().startsWith('es');
   if (subdivxConfigured) providers.push('Subdivx');
 
   let romajiTitle = null;
@@ -631,6 +691,7 @@ async function handleSearchFansubs(query, season, episode) {
   // The bridge caches the winning title per series; without a stable series id it
   // refuses to cache, because two shows sharing a query string must not collide.
   const subdivxSeriesKey = buildSubdivxSeriesKey(anilistId, resolvedIds?.imdb_id, animeTosho?.anidbId);
+  const isBridgeConfigured = Boolean(bridgeBaseUrl(settings.subdivxBridgeUrl));
   const subdivxPromise = subdivxConfigured
     ? searchSubdivx(settings, subdivxTitles[0] || query, season, episode, subdivxTitles, subdivxSeriesKey)
     : null;
@@ -685,7 +746,16 @@ async function handleSearchFansubs(query, season, episode) {
     const hasExact = combined.some(
       (x) => !x.isAi && (!episode || Number(x.episode) === Number(episode))
     );
-    const settled = await withTimeout(subdivxPromise, hasExact ? 8000 : 90000);
+    // The client path may have to open its tab first, so it gets a longer grace
+    // than a warm bridge; a configured bridge keeps the tight window.
+    const graceMs = isBridgeConfigured
+      ? hasExact
+        ? 8000
+        : 90000
+      : hasExact
+        ? 20000
+        : 90000;
+    const settled = await withTimeout(subdivxPromise, graceMs);
     if (settled.status === 'fulfilled') {
       for (const item of settled.value) {
         if (!matchesRequestedEpisode(item, season, episode)) continue;
@@ -696,7 +766,7 @@ async function handleSearchFansubs(query, season, episode) {
     } else if (settled.status === 'rejected') {
       errors.push(settled.reason?.message || 'Subdivx bridge error');
     } else {
-      errors.push('Subdivx bridge is still warming up; try the next episode or retry');
+      errors.push('Subdivx is still warming up; try the next episode or retry');
     }
   }
 
