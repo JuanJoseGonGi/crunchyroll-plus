@@ -119,3 +119,16 @@ recién creada cae en el desafío y tarda ~26 s en resolverlo sola. Por eso:
 
 Ese es el reparto correcto: el coste único (26 s) se paga mientras el episodio carga, no cuando
 el usuario busca.
+
+### Turnstile y headless (C7)
+
+Turnstile no se resuelve de forma fiable en un Chrome **headless**: el e2e local corría así y
+fallaba con "wants a verification click". No es un defecto del camino cliente — es que Cloudflare
+necesita una pestaña visible. Consecuencias:
+
+- El e2e local acepta `--headed` (antes solo lo aceptaba el camino de Crunchyroll) y es la forma
+  de probar Subdivx.
+- En headless, un desafío sin resolver se reporta como *skip con motivo*, nunca como fallo: el
+  test no puede exigir algo que el entorno hace imposible.
+- En el producto, la pestaña se activa una vez al detectar el desafío; de ahí el `SUBDIVX_PREPARE`
+  del player, para que ese coste caiga en la carga del episodio.
