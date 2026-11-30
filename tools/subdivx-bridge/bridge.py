@@ -6,8 +6,12 @@ alive, passes the challenge once (optionally through a residential proxy), and
 exposes the small JSON API the extension calls:
 
     GET  /health
-    POST /subtitles/search       {"query": "...", "season": 1, "episode": 2}
+    POST /warmup                 {}                      (keeps the Cloudflare session warm)
+    POST /subtitles/search       {"query": "...", "titles": ["..."], "season": 1, "episode": 2}
     GET  /subtitles/<id>/download?season=1&episode=2
+
+`titles` carries the caller's candidate series names in preference order; the
+bridge tries each until one returns results and remembers the winner.
 
 It stores nothing: subtitles are read from the ZIP in memory and returned as
 text. Run it on a machine with a residential egress or a proxy; a datacenter IP
@@ -32,13 +36,14 @@ from urllib.parse import parse_qs, urlparse
 
 from subdivx import (
     SubtitleNotFound,
+    TitleCache,
     UnsupportedArchive,
-    build_queries,
     classify_search,
     extract_season_episode,
     extract_subtitle,
+    normalize_titles,
     parse_ajax_items,
-    parse_version_suffix,
+    plan_search_attempts,
     score_item,
 )
 
@@ -179,9 +184,11 @@ class SubdivxBrowser:
         self._version = ""
         self.search_interval = env_float("SUBDIVX_SEARCH_INTERVAL", 5.0)
         self.max_queries = max(1, env_int("SUBDIVX_MAX_QUERIES", 2))
+        self.max_attempts = max(1, env_int("SUBDIVX_MAX_ATTEMPTS", 4))
         self.solve_timeout = env_float("SUBDIVX_SOLVE_TIMEOUT", 90.0)
         self.solve_attempts = max(1, env_int("SUBDIVX_SOLVE_ATTEMPTS", 3))
         self.download_timeout = env_float("SUBDIVX_DOWNLOAD_TIMEOUT", 90.0) * 1000
+        self.title_cache = TitleCache(ttl=env_float("SUBDIVX_TITLE_CACHE_TTL", 6 * 3600.0))
 
         server = env("SUBDIVX_PROXY_URL")
         if server:
@@ -303,25 +310,42 @@ class SubdivxBrowser:
             "proxy": bool(self.proxy),
         }
 
-    def search(self, query: str, season: int | None, episode: int | None) -> dict:
+    def warmup(self) -> dict:
+        """Pass the challenge now so a user's search does not have to."""
+        with self.lock:
+            started = time.monotonic()
+            self._ensure()
+            warmed_ms = round((time.monotonic() - started) * 1000)
+            payload = self.health()
+        payload["warmedMs"] = warmed_ms
+        return payload
+
+    def search(self, titles, season: int | None, episode: int | None) -> dict:
+        candidates = normalize_titles(titles)
+        if not candidates:
+            raise ValueError("query is required")
+        requested = candidates[0]
         with self.lock:
             self._ensure()
-            built = build_queries(query, season, episode)
-            # Subdivx usually stores season packs under the series title, and the
-            # episode is chosen from the ZIP at download time. Try the base title
-            # first, then the episode-specific variants only when it is empty.
-            if built:
-                base = built[-1]
-                queries = ([base] + [item for item in built if item != base])[: self.max_queries]
-            else:
-                queries = []
+            # The title that already won for this series goes first: re-trying
+            # the losers costs latency, and the extension only grants 8 s when
+            # another provider already has the exact episode.
+            remembered = self.title_cache.get(requested)
+            cached = bool(remembered)
+            if remembered:
+                candidates = [remembered] + [
+                    item for item in candidates if item.lower() != remembered.lower()
+                ]
+            attempts = plan_search_attempts(candidates, season, episode, self.max_queries, self.max_attempts)
             collected: list[dict] = []
             tried: list[str] = []
             errors: list[str] = []
             messages: list[str] = []
-            used_query = queries[0] if queries else query
+            used_query = candidates[0]
+            used_title = candidates[0]
 
-            for attempt, current in enumerate(queries):
+            for attempt in attempts:
+                current = attempt["query"]
                 tried.append(current)
                 self._throttle()
                 result = self._page.evaluate(SEARCH_JS, {"query": current})
@@ -341,12 +365,13 @@ class SubdivxBrowser:
                 if items:
                     collected = items
                     used_query = current
+                    used_title = attempt["title"]
                     break
                 if result.get("message"):
                     logging.info("subdivx message for %r: %s", current, result.get("message"))
-                if attempt + 1 < len(queries):
-                    # A non-empty result on the next attempt is worth one more request.
-                    continue
+
+            if collected and used_title.lower() != requested.lower():
+                self.title_cache.put(requested, used_title)
 
             classified = classify_search(collected, errors, messages)
             if classified["ok"] is False:
@@ -356,6 +381,8 @@ class SubdivxBrowser:
                     "code": classified["code"],
                     "error": classified["error"],
                     "query": used_query,
+                    "title": used_title,
+                    "cached": cached,
                     "tried": tried,
                     "version": self._version,
                     "subtitles": [],
@@ -366,10 +393,19 @@ class SubdivxBrowser:
                 key=lambda item: (score_item(item, season, episode, used_query), item.get("downloads", 0)),
                 reverse=True,
             )
-            logging.info("search %r -> %d item(s) (tried %s)", used_query, len(ranked), tried)
+            logging.info(
+                "search %r (title %r, cached=%s) -> %d item(s) (tried %s)",
+                used_query,
+                used_title,
+                cached,
+                len(ranked),
+                tried,
+            )
             return {
                 "ok": True,
                 "query": used_query,
+                "title": used_title,
+                "cached": cached,
                 "tried": tried,
                 "version": self._version,
                 "subtitles": ranked[:20],
@@ -437,6 +473,43 @@ CORS_HEADERS = {
 }
 
 
+class BridgeServer(HTTPServer):
+    """Single-threaded on purpose: Playwright's sync objects are thread-affine.
+
+    The keepalive therefore runs from service_actions, on this same thread,
+    where the browser was created, never from a worker thread.
+    """
+
+    def __init__(self, *args, keepalive_interval: float = 0.0, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.keepalive_interval = keepalive_interval
+        self._last_activity = time.monotonic()
+        self._last_warm = time.monotonic()
+
+    def note_activity(self) -> None:
+        self._last_activity = time.monotonic()
+
+    def service_actions(self) -> None:
+        self._maybe_keepalive()
+
+    def _maybe_keepalive(self) -> None:
+        if self.keepalive_interval <= 0:
+            return
+        now = time.monotonic()
+        if now - max(self._last_activity, self._last_warm) < self.keepalive_interval:
+            return
+        # Stamp before warming: a warmup that keeps failing must not retry every
+        # poll interval, and serve_forever polls twice a second.
+        self._last_warm = now
+        try:
+            result = BROWSER.warmup()
+            logging.info(
+                "keepalive warm (%sms, challenge=%s)", result.get("warmedMs"), result.get("challenge")
+            )
+        except Exception as err:  # noqa: BLE001
+            logging.warning("keepalive failed: %s", err)
+
+
 class BridgeHandler(BaseHTTPRequestHandler):
     server_version = "CrunchyrollPlusSubdivxBridge/1.0"
 
@@ -486,6 +559,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
+        self.server.note_activity()
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self._send_json(200, BROWSER.health())
@@ -508,7 +582,17 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._handle_error(err)
 
     def do_POST(self) -> None:  # noqa: N802
+        self.server.note_activity()
         parsed = urlparse(self.path)
+        if parsed.path == "/warmup":
+            if not self._authorized():
+                self._reject_auth()
+                return
+            try:
+                self._send_json(200, BROWSER.warmup())
+            except Exception as err:  # noqa: BLE001
+                self._handle_error(err)
+            return
         if parsed.path != "/subtitles/search":
             self._send_json(404, {"ok": False, "error": "not found", "code": "not_found"})
             return
@@ -522,11 +606,19 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 raise ValueError("invalid body length")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             query = str(payload.get("query") or "").strip()[:MAX_QUERY_CHARS]
+            raw_titles = payload.get("titles")
+            if isinstance(raw_titles, list):
+                titles = [str(value).strip()[:MAX_QUERY_CHARS] for value in raw_titles if value is not None]
+            else:
+                titles = [query] if query else []
+            if not query:
+                # Older callers send only `query`; the candidates carry the rest.
+                query = next((title for title in titles if title), "")
             if not query:
                 raise ValueError("query is required")
             season = _optional_int(payload.get("season"))
             episode = _optional_int(payload.get("episode"))
-            self._send_json(200, BROWSER.search(query, season, episode))
+            self._send_json(200, BROWSER.search(titles or [query], season, episode))
         except Exception as err:  # noqa: BLE001
             self._handle_error(err)
 
@@ -558,9 +650,16 @@ def main() -> int:
         logging.warning("auth disabled by SUBDIVX_ALLOW_NO_AUTH=1")
     logging.info("listening on http://%s:%s (auth=%s, proxy=%s)", args.host, args.port, bool(TOKEN), bool(BROWSER.proxy))
 
-    server = HTTPServer((args.host, args.port), BridgeHandler)
+    server = BridgeServer(
+        (args.host, args.port),
+        BridgeHandler,
+        keepalive_interval=env_float("SUBDIVX_KEEPALIVE_INTERVAL", 180.0),
+    )
+    logging.info(
+        "keepalive every %ss (0 disables)", server.keepalive_interval
+    )
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         logging.info("shutting down")
     finally:
