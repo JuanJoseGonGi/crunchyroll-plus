@@ -66,7 +66,7 @@ popup ──▶ background (SW)
 | C4 | Background: gestor de pestaña (abrir/reutilizar/cerrar), búsqueda y descarga por mensajes | S2 | hecho |
 | C5 | Caché local IndexedDB por `(id, temporada, episodio)` | S3 | hecho |
 | C6 | Popup y manifest: fuera URL/token, estado de Subdivx, permiso de host | S4 | hecho |
-| C7 | Prueba real: e2e contra subdivx.com con la extensión cargada | S5 | en curso |
+| C7 | Prueba real: e2e contra subdivx.com con la extensión cargada | S5 | hecho |
 | C8 | Retirar el bridge del camino de ejecución; dejarlo en `tools/` como respaldo documentado | S4 | hecho |
 
 ## Specs
@@ -142,3 +142,21 @@ vive detrás de APIs de `chrome`. Es exactamente el motivo por el que C7 existe.
 
 Con el llamador corregido, el camino completo queda probado de punta a punta: búsqueda por el
 content script y descarga por el service worker, con el ZIP descomprimido en el navegador.
+
+### C7 verde (2026-11-30)
+
+`node tests/e2e-live.mjs --local --headed`, con el perfil temporal borrado antes de arrancar
+(primera visita con desafío) y sin bridge ni token:
+
+```
+subdivxCheck: ok=true
+  item:        subdivx:687407
+  filename:    [DB]Sousou no Frieren_-_01_(Dual Audio_10bit_1080p_x265).srt
+  textLength:  391366
+  downloadError: null
+ALL REAL MV3 EXTENSION TESTS PASSED
+```
+
+Es el camino completo: `SEARCH_FANSUBS` por el content script sobre subdivx.com y
+`DOWNLOAD_FANSUB` por el service worker, con el ZIP descomprimido dentro del navegador y sin
+ningún servicio intermedio.
