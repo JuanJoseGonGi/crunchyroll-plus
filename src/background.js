@@ -4,6 +4,7 @@
 
 import { fetchCommunityMatch, searchCommunityFansubs, submitCommunityVote } from './community-client.js';
 import { resolveIdsFromAniList } from './anime-id-map.js';
+import { fetchAnimeGlossary, translateWithContextWindow } from './context-translator.js';
 
 const DEFAULT_SETTINGS = {
   // Subtitles & Fansubs
@@ -138,7 +139,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
 
     case 'TRANSLATE_BATCH':
-      handleTranslateBatch(message.texts, message.sourceLang || 'en', message.targetLang || 'es')
+      handleTranslateBatch(message.texts, message.sourceLang || 'en', message.targetLang || 'es', {
+        seriesTitle: message.seriesTitle || null,
+        anilistId: message.anilistId || null,
+        previousContext: Array.isArray(message.previousContext) ? message.previousContext : []
+      })
         .then(sendResponse)
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
@@ -750,14 +755,34 @@ async function extractSubtitleFromZip(bytes) {
   return { filename: target.name.split('/').pop(), format, text };
 }
 
-// --- Translation ---
+// --- Translation (Contextual Sliding Window + AniList Character Glossaries) ---
 
-async function handleTranslateBatch(texts, sourceLang, targetLang) {
+async function resolveGlossaryForTranslation({ anilistId, seriesTitle } = {}) {
+  try {
+    let resolvedId = anilistId || null;
+    if (!resolvedId && seriesTitle) {
+      const norm = normalizeTitle(seriesTitle);
+      resolvedId = ratingCache.get(norm)?.id || null;
+    }
+    if (!resolvedId && !seriesTitle) return null;
+    return await fetchAnimeGlossary({ anilistId: resolvedId, seriesTitle });
+  } catch {
+    return null;
+  }
+}
+
+async function handleTranslateBatch(texts, sourceLang, targetLang, contextOpts = {}) {
   if (!Array.isArray(texts) || texts.length === 0) {
     return { ok: true, translations: [] };
   }
 
   const { settings } = await handleGetSettings();
+  const glossary = await resolveGlossaryForTranslation(contextOpts);
+  const glossaryTerms = glossary?.terms || [];
+  const glossaryScope = glossary?.anilistId
+    ? `al:${glossary.anilistId}`
+    : normalizeTitle(contextOpts.seriesTitle || '');
+
   const results = new Array(texts.length);
   const toTranslate = [];
   const toTranslateIndices = [];
@@ -768,7 +793,7 @@ async function handleTranslateBatch(texts, sourceLang, targetLang) {
       results[i] = '';
       continue;
     }
-    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${raw}`;
+    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${glossaryScope}:${raw}`;
     if (translationCache.has(cacheKey)) {
       results[i] = translationCache.get(cacheKey);
     } else {
@@ -778,26 +803,36 @@ async function handleTranslateBatch(texts, sourceLang, targetLang) {
   }
 
   if (toTranslate.length === 0) {
-    return { ok: true, translations: results };
+    return { ok: true, translations: results, usedGlossary: glossaryTerms.length > 0 };
   }
 
-  let translated = [];
-  if (settings.translatorEngine === 'deepl' && settings.deeplApiKey && settings.deeplApiKey.trim()) {
-    try {
-      translated = await translateWithDeepL(toTranslate, targetLang, settings.deeplApiKey.trim());
-    } catch (err) {
-      console.warn('[Crunchyroll+] DeepL failed, falling back to Google Translate:', err);
-      translated = await translateWithGoogle(toTranslate, sourceLang, targetLang);
+  const useDeepL = Boolean(
+    settings.translatorEngine === 'deepl' && settings.deeplApiKey && settings.deeplApiKey.trim()
+  );
+  const deeplKey = useDeepL ? settings.deeplApiKey.trim() : '';
+
+  const { translations: translated } = await translateWithContextWindow(toTranslate, {
+    previousContext: contextOpts.previousContext || [],
+    glossaryTerms,
+    engine: useDeepL ? 'deepl' : 'google',
+    translateChunkFn: async (chunkTexts, { contextLines }) => {
+      if (useDeepL) {
+        try {
+          return await translateWithDeepL(chunkTexts, targetLang, deeplKey, contextLines);
+        } catch (err) {
+          console.warn('[Crunchyroll+] DeepL failed, falling back to Google Translate:', err);
+          return translateWithGoogle(chunkTexts, sourceLang, targetLang, contextLines);
+        }
+      }
+      return translateWithGoogle(chunkTexts, sourceLang, targetLang, contextLines);
     }
-  } else {
-    translated = await translateWithGoogle(toTranslate, sourceLang, targetLang);
-  }
+  });
 
   for (let j = 0; j < toTranslateIndices.length; j++) {
     const idx = toTranslateIndices[j];
     const value = translated[j] || toTranslate[j];
     results[idx] = value;
-    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${toTranslate[j]}`;
+    const cacheKey = `${settings.translatorEngine}:${sourceLang}:${targetLang}:${glossaryScope}:${toTranslate[j]}`;
     translationCache.set(cacheKey, value);
     if (translationCache.size > 4000) {
       const firstKey = translationCache.keys().next().value;
@@ -805,11 +840,31 @@ async function handleTranslateBatch(texts, sourceLang, targetLang) {
     }
   }
 
-  return { ok: true, translations: results };
+  return { ok: true, translations: results, usedGlossary: glossaryTerms.length > 0 };
 }
 
-async function translateWithGoogle(texts, sourceLang, targetLang) {
+async function translateWithGoogle(texts, sourceLang, targetLang, contextLines = []) {
   const SEP = '\n⟦CRSEP⟧\n';
+  const ctx = Array.isArray(contextLines) ? contextLines.filter(Boolean) : [];
+
+  if (ctx.length > 0) {
+    const combined = [...ctx, ...texts];
+    const joined = combined.join(SEP);
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sourceLang
+    )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(joined)}`;
+
+    const resp = await fetch(url);
+    if (resp.ok) {
+      const data = await resp.json();
+      const fullTranslated = (data[0] || []).map((seg) => seg[0] || '').join('');
+      const parts = fullTranslated.split(/\s*⟦\s*CRSEP\s*⟧\s*/g);
+      if (parts.length === combined.length) {
+        return parts.slice(ctx.length).map((p) => p.trim());
+      }
+    }
+  }
+
   const joined = texts.join(SEP);
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
     sourceLang
@@ -842,11 +897,20 @@ async function translateWithGoogle(texts, sourceLang, targetLang) {
   return individual;
 }
 
-async function translateWithDeepL(texts, targetLang, apiKey) {
+async function translateWithDeepL(texts, targetLang, apiKey, contextLines = []) {
   const isFree = apiKey.endsWith(':fx');
   const endpoint = isFree
     ? 'https://api-free.deepl.com/v2/translate'
     : 'https://api.deepl.com/v2/translate';
+
+  const body = {
+    text: texts,
+    target_lang: targetLang.toUpperCase()
+  };
+  const ctx = Array.isArray(contextLines) ? contextLines.filter(Boolean) : [];
+  if (ctx.length > 0) {
+    body.context = ctx.join('\n');
+  }
 
   const resp = await fetch(endpoint, {
     method: 'POST',
@@ -854,10 +918,7 @@ async function translateWithDeepL(texts, targetLang, apiKey) {
       Authorization: `DeepL-Auth-Key ${apiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({
-      text: texts,
-      target_lang: targetLang.toUpperCase()
-    })
+    body: JSON.stringify(body)
   });
 
   if (!resp.ok) throw new Error(`DeepL HTTP ${resp.status}`);
