@@ -410,6 +410,19 @@ of them on that fix itself:
 - **R4-003** — the AniList `'0'` sentinel was guarded but IMDb's was not. **Fixed** for both,
   with tests for the sentinel cases.
 
+### Third review round (`review-e69429076d7b87de`)
+
+`95e3cc0..0d51c73` (67 lines) needed its own review. Two capture attempts died on the reviewer
+provider (`reviewer-empty-output`, then `connection reset` twice, both at zero billed tokens), and
+the retry's START was first rejected with `atomic_start_conflict` on `request_context_hash`: the
+lineage had been started with the plan file as request context, so re-supplying
+`requestContextPath` replayed START cleanly. The third attempt was admitted and closed **approved
+with no findings**; the acknowledgement burned the authority.
+
+Operational note for later runs: `gentle_review_capture_group` takes `collectBindings` as parsed
+JSON objects; a re-escaped string copy is rejected as "not the complete distinct current reviewer
+group".
+
 ## Commit slices
 
 P5 and P6 are one goal (a Subdivx search that lands inside the 8 s grace) but two reviewable
