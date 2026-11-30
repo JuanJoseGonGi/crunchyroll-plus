@@ -58,7 +58,9 @@ curl -s http://100.65.153.64:8787/health
 
 For a persistent service, write `~/.config/systemd/user/subdivx-bridge.service`
 with `EnvironmentFile=%h/subdivx-bridge/.env`, `ExecStart=%h/subdivx-bridge/.venv/bin/python %h/subdivx-bridge/bridge.py`,
-`Restart=on-failure`, then `systemctl --user enable --now subdivx-bridge`.
+`Restart=on-failure`, then `systemctl --user enable --now subdivx-bridge` and
+`loginctl enable-linger $USER` so it starts after logout. Read the logs with
+`journalctl --user -u subdivx-bridge -f`..
 Keep the token and proxy values out of the repository.
 
 The extension settings need the same URL and token:

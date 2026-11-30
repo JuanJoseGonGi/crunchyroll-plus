@@ -305,8 +305,9 @@ nodes:
   - `GET /health` -> `{"ok":true,"browser":true,"challenge":false,"lastSolveMs":23614,"proxy":true}`
   - `POST /subtitles/search {"query":"Sousou no Frieren","season":1,"episode":1}` -> 200 in 29.7 s, one pack (`id 687407`).
   - `GET /subtitles/687407/download?season=1&episode=1` -> 200 in 4.6 s, `[DB]Sousou no Frieren_-_01_(Dual Audio_10bit_1080p_x265).srt`, 28 files scanned, 391,366 chars.
+  - After the systemd restart, a cold E02 run took 37.2 s and returned `_02_` (389,353 chars); the same pack is narrowed per episode.
 - `SUBDIVX_BRIDGE_TOKEN=... node tests/e2e-live.mjs --local` (real Chrome for Testing, real extension):
   - popup fields present and visible (`popup-subdivx.png`).
   - `SEARCH_FANSUBS` returned `subdivx:687407`; `DOWNLOAD_FANSUB` returned 391,366 chars.
   - `ALL REAL MV3 EXTENSION TESTS PASSED`.
-- The bridge runs with `nohup` and `bridge.pid`; logs at `~/subdivx-bridge/bridge.log`. Token and proxy live in `~/subdivx-bridge/.env` (0600), never in the repo.
+- The bridge runs as the `subdivx-bridge` systemd user unit (enabled, `Linger=yes`); logs via `journalctl --user -u subdivx-bridge`. The token and proxy live in `~/subdivx-bridge/.env` (0600), never in the repo.
