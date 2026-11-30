@@ -141,6 +141,46 @@ class SearchBodyTests(ServerTestCase):
         self.assertEqual(self.stub.searches, [])
 
 
+class ActivityTests(ServerTestCase):
+    """R3-001 / R4-2: only browser-exercising requests may refresh the idle timer.
+
+    A public /health probe or an unauthorized call says nothing about whether the
+    Cloudflare session is still solved; letting it reset the timer suppressed the
+    keepalive and pushed the 25-39 s solve back onto the user's next search.
+    """
+
+    def age_everything(self):
+        aged = time.monotonic() - 10_000
+        self.server._last_activity = aged
+        self.server._last_warm = aged
+        return aged
+
+    def test_health_probe_does_not_reset_the_idle_timer(self):
+        aged = self.age_everything()
+        self.request("GET", "/health")
+        self.assertEqual(self.server._last_activity, aged)
+
+    def test_unknown_path_does_not_reset_the_idle_timer(self):
+        aged = self.age_everything()
+        self.request("GET", "/nope")
+        self.assertEqual(self.server._last_activity, aged)
+
+    def test_unauthorized_search_does_not_reset_the_idle_timer(self):
+        aged = self.age_everything()
+        self.request("POST", "/subtitles/search", {"query": "Frieren"})
+        self.assertEqual(self.server._last_activity, aged)
+
+    def test_authorized_search_resets_the_idle_timer(self):
+        self.age_everything()
+        self.request("POST", "/subtitles/search", {"query": "Frieren"}, token=self.token)
+        self.assertGreater(self.server._last_activity, time.monotonic() - 300)
+
+    def test_explicit_warmup_restamps_the_keepalive(self):
+        self.age_everything()
+        self.request("POST", "/warmup", token=self.token)
+        self.assertGreater(self.server._last_warm, time.monotonic() - 300)
+
+
 class KeepaliveTests(unittest.TestCase):
     def setUp(self):
         self.stub = StubBrowser()

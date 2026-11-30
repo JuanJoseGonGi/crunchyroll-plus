@@ -489,6 +489,9 @@ class BridgeServer(HTTPServer):
     def note_activity(self) -> None:
         self._last_activity = time.monotonic()
 
+    def mark_warm(self) -> None:
+        self._last_warm = time.monotonic()
+
     def service_actions(self) -> None:
         self._maybe_keepalive()
 
@@ -559,7 +562,6 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
-        self.server.note_activity()
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self._send_json(200, BROWSER.health())
@@ -572,6 +574,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._reject_auth()
             return
+        # Only a request that actually exercises the browser counts as activity:
+        # /health is public and does nothing for the Cloudflare session, so letting
+        # it reset the idle timer would suppress the keepalive indefinitely.
+        self.server.note_activity()
 
         query = parse_qs(parsed.query)
         season = _optional_int(query.get("season", [None])[0])
@@ -582,14 +588,15 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._handle_error(err)
 
     def do_POST(self) -> None:  # noqa: N802
-        self.server.note_activity()
         parsed = urlparse(self.path)
         if parsed.path == "/warmup":
             if not self._authorized():
                 self._reject_auth()
                 return
             try:
-                self._send_json(200, BROWSER.warmup())
+                payload = BROWSER.warmup()
+                self.server.mark_warm()
+                self._send_json(200, payload)
             except Exception as err:  # noqa: BLE001
                 self._handle_error(err)
             return
@@ -599,6 +606,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._reject_auth()
             return
+        self.server.note_activity()
 
         try:
             length = int(self.headers.get("Content-Length") or 0)

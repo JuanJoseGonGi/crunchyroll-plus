@@ -288,6 +288,136 @@ nodes:
 - [x] P4.1
 - [x] P4.2
 
+## Phase P5: Title candidates and the successful-title cache
+
+The extension used to send one title (`romajiTitle || animeToshoTitle || query`) and the
+bridge derived every attempt from that single string. A Spanish user typing "Frieren"
+never sent "Sousou no Frieren" unless AniList answered first, and every retry re-paid for
+candidate order the bridge already knew was wrong. P5 makes the caller send the candidate
+list and lets the bridge remember the winner.
+
+```yaml
+id: P5
+nodes:
+  - id: P5.1
+    agent: parent-inline
+    depends_on: [P4.2]
+    prompt: |
+      In tools/subdivx-bridge/subdivx.py add TitleCache (TTL + LRU + injected clock) and
+      candidate normalization; in bridge.py accept an optional `titles` array, try each
+      base title in caller order stopping at the first non-empty, keep the primary title's
+      episode-variant ladder capped by SUBDIVX_MAX_QUERIES, and cap total requests with
+      SUBDIVX_MAX_ATTEMPTS (default 4). Cache the winning title per requested series.
+  - id: P5.2
+    agent: parent-inline
+    depends_on: [P5.1]
+    prompt: |
+      In src/subdivx-bridge.js add buildSubdivxTitles (normalize + dedupe, max 4); in
+      src/background.js pass queriesToTry as `titles` and use the bridge's winning query
+      for item metadata. Do not change the other providers' loop.
+  - id: P5.3
+    agent: rpi-verifier
+    depends_on: [P5.1, P5.2]
+    prompt: |
+      Prove it: python and node suites green, and a second identical search on the live
+      bridge skips the losing candidates (one request, not three).
+```
+
+- [x] P5.1
+- [x] P5.2
+- [x] P5.3
+
+## Phase P6: Warmup endpoint and Cloudflare keepalive
+
+The bridge can be back in a challenge after a few idle minutes; a search then pays an
+18-35 s solve and overruns the extension's 8 s grace, which is exactly the case where the
+native menu silently ends up without a Spanish option. P6 keeps the browser warm on idle
+and warms it once at boot.
+
+```yaml
+id: P6
+nodes:
+  - id: P6.1
+    agent: parent-inline
+    depends_on: [P5.1]
+    prompt: |
+      Add SubdivxBrowser.warmup() and POST /warmup (bearer token required). Drive the
+      periodic keepalive from BridgeServer.service_actions, never from a worker thread:
+      Playwright's sync objects are thread-affine and the browser is owned by the server
+      thread. SUBDIVX_KEEPALIVE_INTERVAL (default 180, 0 disables) with an idle check.
+  - id: P6.2
+    agent: parent-inline
+    depends_on: [P6.1]
+    prompt: |
+      On asgard: copy the new bridge.py, add ExecStartPost= POST /warmup with the token
+      from the unit environment (failure-tolerant prefix), restart, and confirm the
+      keepalive fires on its own in the journal.
+  - id: P6.3
+    agent: rpi-verifier
+    depends_on: [P6.2]
+    prompt: |
+      Prove the warm path: idle the bridge past the keepalive interval, then time a search
+      and show it stays under the 8 s grace with challenge=false.
+```
+
+- [x] P6.1
+- [x] P6.2
+- [ ] P6.3
+
+## Native review of P5/P6 (2026-11-30)
+
+Assess put the committed range (`48c8776..1ef9888`) at **high** risk
+(`process_boundary: shell_process` on `bridge.py`), so review was due. Three lenses
+(risk, resilience, reliability) ran on `review-4ca301e4216fde87`. The first attempt died in
+`reviewer-empty-output` (the reliability reviewer spent all 65,536 output tokens on reasoning
+and emitted no text); STATUS reoffered the group, the second attempt was admitted, and the
+lineage closed **approved**. The acknowledgement was executed and the authority burned.
+
+Advisory findings, all non-blocking and none of them reopening this candidate:
+
+- **R3-001 / R4-2** — `note_activity()` ran before the auth check and on the public `/health`
+  path, so a liveness probe or an unauthorized call kept the idle timer fresh and suppressed
+  the keepalive, pushing the 25-39 s solve back onto the next user search. **Fixed**: only an
+  authenticated search or download marks activity, and an explicit `/warmup` re-stamps
+  `_last_warm`. Five `ActivityTests` pin it; four of them fail against the pre-fix handler.
+- **R3-002** — `TitleCache` is keyed by the caller's first candidate string, so two different
+  series searched under the same string can cross-contaminate within the TTL, and because the
+  search stops at the first non-empty result one show's subtitles can come back for another.
+  Open: the fix is a series identity (`anilist:<id>` / `imdb:<id>`) sent by the extension, with
+  the cache used only when it is present.
+- **R4-1** — no invalidation path: a remembered winner that stops returning results keeps its
+  preferred slot and its ladder until the TTL expires or another candidate happens to win,
+  and each wasted attempt pays the 5 s throttle. Open; dropping the entry when the cached
+  title returns nothing is the cheap fix.
+- **R4-3** — the keepalive warm runs on the accept loop, so a cold solve that starts at idle
+  occupies it for the whole solve and a search arriving mid-warm waits in the backlog.
+  Accepted for now: the browser is owned by that thread and a worker thread breaks
+  Playwright's thread affinity.
+
+## Commit slices
+
+P5 and P6 are one goal (a Subdivx search that lands inside the 8 s grace) but two reviewable
+units, committed separately on `feat/subdivx-warm-searches`:
+
+- `cce74bb` — candidates and cache: `subdivx.py`, `subdivx-bridge.js`, `background.js` and
+their tests. 229 authored lines.
+- `1ef9888` — server surface: `bridge.py` (`titles`, `/warmup`, `service_actions` keepalive),
+`test_bridge.py`, README. 358 authored lines.
+
+The split follows ownership, not effort: the pure helpers and the extension contract can be
+reviewed without the server, and the server changes can be reviewed without re-reading the
+query planning.
+
+## Remaining work outside this plan's scope
+
+- Live native-menu proof on Crunchyroll needs the user's login: the local e2e proves the
+  service worker, search, download and popup, not the Subtitles/CC row rendering.
+- The user's real Chrome still needs the bridge URL (`http://100.65.153.64:8787`) and the
+  token from `asgard:~/subdivx-bridge/.env`; the popup requests the optional origin
+  permission. Outside Tailscale, `ssh -L 8787:100.65.153.64:8787 asgard` and use
+  `http://127.0.0.1:8787`. The bridge binds the tailnet address only, so the loopback
+  form needs that forward.
+
 ## References
 
 - docs/plans/subdivx-animetosho/research.md
@@ -311,6 +441,47 @@ nodes:
   - `SEARCH_FANSUBS` returned `subdivx:687407`; `DOWNLOAD_FANSUB` returned 391,366 chars.
   - `ALL REAL MV3 EXTENSION TESTS PASSED`.
 - The bridge runs as the `subdivx-bridge` systemd user unit (enabled, `Linger=yes`); logs via `journalctl --user -u subdivx-bridge`. The token and proxy live in `~/subdivx-bridge/.env` (0600), never in the repo.
+
+### P5 (title candidates and the successful-title cache)
+
+- `python3 -m unittest discover -s tools/subdivx-bridge -p 'test_*.py'` -> 38 tests OK: the 17
+  from P1-P4 plus `normalize_titles`, `plan_search_attempts`, `TitleCache` (TTL, LRU, injected
+  clock, no identity entries), and the new HTTP surface (`test_bridge.py`: `/warmup` auth,
+  candidate titles reaching the browser, `query`-only callers, empty-titles fallback, missing
+  query -> 400, keepalive idle/failure behaviour).
+- `node --test tests/test-fansub-providers.mjs` -> pass, including `buildSubdivxTitles`.
+- Live, on Asgard, one-off probe through the unit's own environment (temporary `ExecStartPost`,
+  removed afterwards), body
+  `{"query":"Frieren Nonexistent Edition","titles":["Frieren Nonexistent Edition","Sousou no Frieren"],"season":1,"episode":1}`:
+  - run 1 -> `tried: ["Frieren Nonexistent Edition", "Frieren Nonexistent Edition S01E01", "Sousou no Frieren"]`,
+    `title: "Sousou no Frieren"`, `cached: false`, **12,237 ms**: the fallback title is reached
+    and the winner is cached.
+  - run 2 -> `tried: ["Sousou no Frieren"]`, `cached: true`, **4,801 ms**: one attempt, inside
+    the extension's 8 s grace instead of over it.
+  - A control probe with `["Frieren","Sousou no Frieren"]` showed the flakiness this fixes: run 1
+    answered "Frieren" in 4,090 ms from a single attempt, run 2 got nothing for the same title
+    and paid 13,352 ms across three attempts, falling through to "Sousou no Frieren".
+
+### P6 (warmup endpoint and keepalive)
+
+- Unit now carries `TimeoutStartSec=300` and
+  `ExecStartPost=-/bin/sh -c 'for i in 1 2 3; do curl ... /warmup && exit 0; sleep 3; done; exit 0'`.
+- Boot proof from the journal: the first post-start attempt raced the listening socket
+  (`curl: (7) Failed to connect`), the retry solved the challenge in **38,777 ms** and got
+  `POST /warmup -> 200`; a later restart over a rotating proxy needed 31,168 ms and 25,455 ms.
+  Those are the cold costs that used to land on the user's first search.
+- `keepalive every 180.0s (0 disables)` is logged at startup; the idle warm is recorded below.
+- Idle proof, 180 s after boot with no client request in between:
+  `2026-11-30 12:00:10,658 INFO keepalive warm (20ms, challenge=False)`. The session stayed
+  solved, so the warm cost 20 ms instead of a 25-39 s solve. `GET /health` right after:
+  `{"ok":true,"browser":true,"challenge":false,"lastSolveMs":13715,"proxy":true}`.
+- Native review note: the first review attempt of this candidate ended in
+  `reviewer-empty-output` (`review-4ca301e4216fde87`, reliability reviewer `stopReason: length`,
+  65,536 output tokens, no text). Authority stayed at `collect` and reoffered the group; nothing
+  was admitted and no evidence was invented in its place.
+- `test_bridge.py` pins that the keepalive runs from `service_actions` (same thread that owns the
+  browser, because Playwright's sync objects are thread-affine), that a recently used bridge is
+  skipped, that `0` disables it, and that a failing warm is not retried on every poll.
 
 ## Hermes review on Asgard (2026-11-30)
 
