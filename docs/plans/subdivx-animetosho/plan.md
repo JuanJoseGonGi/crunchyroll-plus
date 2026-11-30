@@ -403,6 +403,7 @@ units, committed separately on `feat/subdivx-warm-searches`:
 their tests. 229 authored lines.
 - `1ef9888` — server surface: `bridge.py` (`titles`, `/warmup`, `service_actions` keepalive),
 `test_bridge.py`, README. 358 authored lines.
+- `802c60d` — review fix R3-001/R4-2: only browser-exercising requests refresh the keepalive.
 
 The split follows ownership, not effort: the pure helpers and the extension contract can be
 reviewed without the server, and the server changes can be reviewed without re-reading the
