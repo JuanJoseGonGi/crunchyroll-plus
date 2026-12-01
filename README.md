@@ -34,6 +34,4 @@ usually solves itself); if it ever asks for a click, the tab is surfaced so you
 can clear it once. After that the clearance cookie keeps searches silent, and an
 episode's results are cached locally for six hours.
 
-Subdivx only appears for a Spanish target language. `tools/subdivx-bridge/` still
-holds the older self-hosted companion service; it is no longer required, it is
-switched off, and it is kept only as a reference.
+Subdivx only appears for a Spanish target language.
